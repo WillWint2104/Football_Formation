@@ -1,3 +1,4 @@
+import { closeViewSettings, openViewSettings } from "../fixtures/diagram-view-controls";
 import { test, expect, type Page, type TestInfo } from "@playwright/test";
 import { openDesignerCoachingEditor, openDesignerDisclosure, openDesignerSessionTools } from "../fixtures/designer-controls";
 import { readFile, writeFile } from "node:fs/promises";
@@ -88,7 +89,8 @@ test("C3 complete coaching workflow: import, author, pin, accept, recover, round
     await panel(page).getByRole("button", { name: `Attach as diagram ${Number(scene) + 1}`, exact: true }).click();
     await panel(page).getByRole("button", { name: "Return to attached diagrams", exact: true }).click();
   }
-  await panel(page).getByRole("button", { name: /Diagram 2 .*example-rondo/ }).click();
+  await panel(page).getByRole("combobox", { name: "Attached diagram", exact: true })
+    .selectOption({ label: "Diagram 2 · example-rondo · r2 · 4 s" });
   const before = await read(page, id);
   await edit(page);
   await host(page).getByRole("button", { name: "Properties", exact: true }).click();
@@ -109,6 +111,9 @@ test("C3 complete coaching workflow: import, author, pin, accept, recover, round
   expect(accepted.package.document.session.activities[0].diagrams[0]).toEqual(before.package.document.session.activities[0].diagrams[0]);
   expect(accepted.package.document.session.activities.slice(1)).toEqual(before.package.document.session.activities.slice(1));
   expect(accepted.package.document.session.activities[0].diagrams[1]).toEqual({ scene: { id: candidate.sceneId, revision: 1 }, representativeSeconds: 4 });
+  const acceptedView = await openViewSettings(panel(page));
+  await acceptedView.getByRole("button", { name: "Fit all content", exact: true }).click();
+  await closeViewSettings(acceptedView);
   await expect(panel(page).locator(".activity-diagram-canvas .scene-diagram")).toHaveAttribute("data-clipped", "0");
   await capture(page, info, "accepted-activity-diagrams");
   await page.getByRole("button", { name: "Add activity", exact: true }).click(); await openDesignerCoachingEditor(page);
@@ -120,7 +125,9 @@ test("C3 complete coaching workflow: import, author, pin, accept, recover, round
   await page.getByRole("navigation", { name: "Session activities", exact: true }).getByRole("button", { name: /11v11 Team Shape/ }).click();
   await page.getByLabel("Activity name", { exact: true }).fill("11v11 - build through midfield");
   await page.getByRole("button", { name: "Hide coaching information", exact: true }).click();
-  await page.getByRole("group", { name: "Fit diagram", exact: true }).getByRole("button", { name: "Fit pitch", exact: true }).click();
+  const settings = await openViewSettings(panel(page));
+  await settings.getByRole("button", { name: "Fit pitch", exact: true }).click();
+  await closeViewSettings(settings);
   const touchlines = panel(page).locator('rect[data-field-marking="touchlines"]');
   expect(Number(await touchlines.getAttribute("width")) / Number(await touchlines.getAttribute("height"))).toBeCloseTo(105 / 68, 6);
   await capture(page, info, "full-pitch-activity");
