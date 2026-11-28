@@ -6,6 +6,7 @@ import { latest } from "@/lib/coaching/sessions";
 import { blankPresentation, createBlock, fromSession, resolveSource, sceneLabel, validatePresentation, type Presentation, type PresentationBlock, type CameraView } from "@/lib/presentations/contracts";
 import { loadPresentations, savePresentation, PresentationApiError } from "@/lib/presentations/client";
 import type { View } from "@/lib/presentations/camera";
+import { containsReadOnlyScenes, READ_ONLY_SCENE_MESSAGE } from "@/lib/domain/tactical-scene";
 import type { RevisionRef } from "@/lib/domain/common";
 import { SceneDiagram } from "@/components/tactical/SceneDiagram";
 import { BlockContent } from "./BlockContent";
@@ -21,7 +22,8 @@ export function PresentationLibrary({ source }: { source?: RevisionRef }) {
   const alive = useRef(true), lock = useRef(false);
   const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(saved);
   useUnsavedChanges(dirty);
-  const historical = !!saved && [...records, ...history].some(p => p.id === saved.id && p.revision > saved.revision);
+  const readOnly = containsReadOnlyScenes(bundle.scenes);
+  const historical = readOnly || !!saved && [...records, ...history].some(p => p.id === saved.id && p.revision > saved.revision);
   const disabled = busy || loading || blocked || privateLost;
   const session = bundle.sessions.find(s => `${s.id}#${s.revision}` === sessionKey);
 
@@ -52,7 +54,7 @@ export function PresentationLibrary({ source }: { source?: RevisionRef }) {
     update({ ...draft, blocks: draft.blocks.map(item => item.id === id ? { ...item, views: [...item.views, shot] } : item) });
   };
   const start = (index: number) => { try { if (draft) { validatePresentation(draft, bundle); setPresenting(index); } } catch { setMessage("Check section titles, camera limits and pinned source revisions before presenting."); } };
-  return <><div className="presentation-library-toolbar"><div className="presentation-controls"><button className="calendar-primary" disabled={disabled} onClick={() => { if (discard()) { setDraft(blankPresentation(bundle.organizationId)); setSaved(null); setHistory([]); setSelected(0); } }}>New presentation</button>
+  return <><div className="presentation-library-toolbar"><div className="presentation-controls"><button className="calendar-primary" disabled={disabled || readOnly} onClick={() => { if (discard()) { setDraft(blankPresentation(bundle.organizationId)); setSaved(null); setHistory([]); setSelected(0); } }}>New presentation</button>
     <button disabled={busy || loading || mode !== "saved"} onClick={async () => {
       if (!discard() || lock.current) return; lock.current = true; setLoading(true);
       try { const p = await loadPresentations(bundle); if (alive.current) { setRecords(p); setDraft(null); setSaved(null); setHistory([]); setBlocked(false); setPrivateLost(false); setMessage("Presentation journal reloaded."); } }
@@ -61,10 +63,10 @@ export function PresentationLibrary({ source }: { source?: RevisionRef }) {
     {message && <p role="status" className="coaching-notice">{message}</p>}
     {!privateLost && <div className="presentation-layout"><aside className="presentation-catalog"><h2>Saved presentations</h2>{!records.length && <p className="calendar-muted">Create from a session or assemble selected demonstrations.</p>}
       {records.map(p => <button disabled={disabled} key={p.id} className="presentation-record" onClick={() => open(p)}><strong>{p.title}</strong><small>{p.blocks.length} sections · v{p.revision}</small></button>)}
-      <section className="presentation-conversion"><h3>Create from session</h3><label>Saved session<select aria-label="Presentation source session" value={sessionKey} disabled={disabled} onChange={e => { setSessionKey(e.target.value); setActivities(bundle.sessions.find(s => `${s.id}#${s.revision}` === e.target.value)?.content.activities.map(a => a.id) ?? []); }}><option value="">Choose a saved revision</option>{bundle.sessions.map(s => <option key={`${s.id}:${s.revision}`} value={`${s.id}#${s.revision}`}>{s.content.title} · v{s.revision}</option>)}</select></label>
+      {!readOnly && <section className="presentation-conversion"><h3>Create from session</h3><label>Saved session<select aria-label="Presentation source session" value={sessionKey} disabled={disabled} onChange={e => { setSessionKey(e.target.value); setActivities(bundle.sessions.find(s => `${s.id}#${s.revision}` === e.target.value)?.content.activities.map(a => a.id) ?? []); }}><option value="">Choose a saved revision</option>{bundle.sessions.map(s => <option key={`${s.id}:${s.revision}`} value={`${s.id}#${s.revision}`}>{s.content.title} · v{s.revision}</option>)}</select></label>
         {session && <><p className="calendar-muted">Select content to include</p>{session.content.activities.map(a => <label className="presentation-check" key={a.id}><input type="checkbox" checked={activities.includes(a.id)} onChange={e => setActivities(e.target.checked ? [...activities, a.id] : activities.filter(id => id !== a.id))} />{a.content.title}</label>)}
           <label className="presentation-check"><input type="checkbox" checked={includeOverview} onChange={e => setIncludeOverview(e.target.checked)} />Session overview</label><label className="presentation-check"><input type="checkbox" checked={includeSummary} onChange={e => setIncludeSummary(e.target.checked)} />Session summary</label></>}
-        <button disabled={disabled || !session || (!activities.length && !includeOverview && !includeSummary)} onClick={() => { if (!session || !discard()) return; try { const p = fromSession(bundle, { id: session.id, revision: session.revision }, activities, includeOverview, includeSummary); setDraft(p); setSaved(null); setSelected(0); setHistory([]); setMessage("Selected content converted. Source session unchanged."); } catch { setMessage("A pinned source could not be resolved."); } }}>Create selected content</button></section>
+        <button disabled={disabled || !session || (!activities.length && !includeOverview && !includeSummary)} onClick={() => { if (!session || !discard()) return; try { const p = fromSession(bundle, { id: session.id, revision: session.revision }, activities, includeOverview, includeSummary); setDraft(p); setSaved(null); setSelected(0); setHistory([]); setMessage("Selected content converted. Source session unchanged."); } catch { setMessage("A pinned source could not be resolved."); } }}>Create selected content</button></section>}
     </aside><section className="presentation-builder" aria-label="Presentation builder">
       {!draft ? <div className="coaching-empty"><h2>Build a focused coaching story</h2><p>Convert selected session activities, or start with saved exercises and tactical scenes. Each section keeps its exact source revision.</p></div> : <>
         <div className="presentation-builder-heading"><label>Presentation title<input aria-label="Presentation title" maxLength={10000} disabled={disabled || historical} value={draft.title} onChange={e => update({ ...draft, title: e.target.value })} /></label><div className="presentation-controls">
@@ -78,7 +80,7 @@ export function PresentationLibrary({ source }: { source?: RevisionRef }) {
             finally { lock.current = false; if (alive.current) setBusy(false); }
           }}>{busy ? "Saving…" : "Save presentation"}</button>
           <button disabled={disabled || !draft.blocks.length} onClick={() => start(0)}>▶ Present</button></div></div>
-        <p className="calendar-muted">{historical ? "Historical presentation · read only" : dirty ? "Unsaved presentation changes" : `Saved presentation v${saved?.revision}`} · {draft.blocks.length} sections{draft.originSession ? ` · session ${draft.originSession.id} v${draft.originSession.revision}` : " · independent assembly"}</p>
+        <p className="calendar-muted">{readOnly ? READ_ONLY_SCENE_MESSAGE : historical ? "Historical presentation · read only" : dirty ? "Unsaved presentation changes" : `Saved presentation v${saved?.revision}`} · {draft.blocks.length} sections{draft.originSession ? ` · session ${draft.originSession.id} v${draft.originSession.revision}` : " · independent assembly"}</p>
         {saved && mode === "saved" && <div className="presentation-controls"><button disabled={disabled || dirty} onClick={async () => { if (lock.current) return; lock.current = true; setBusy(true); try { const h = await loadPresentations(bundle, saved.id); if (alive.current) setHistory(h); } catch (e) { fail(e); } finally { lock.current = false; if (alive.current) setBusy(false); } }}>Load revision history</button>
           {history.map(p => <button key={p.revision} disabled={disabled} onClick={() => { if (discard()) { setDraft(structuredClone(p)); setSaved(p); setSelected(0); } }}>Open v{p.revision}</button>)}</div>}
         <div className="presentation-assembly"><nav aria-label="Presentation sections" className="presentation-sections">{draft.blocks.map((b, i) => <div className="presentation-section-row" key={b.id}><button aria-current={i === selected ? "step" : undefined} onClick={() => setSelected(i)}><small>{String(i + 1).padStart(2, "0")} · {b.kind}</small><strong>{b.title}</strong></button><div className="presentation-controls">

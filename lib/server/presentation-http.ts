@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { idSchema, revisionSchema } from "../domain/common";
 import { validatePresentation, type Presentation } from "../presentations/contracts";
-import { databaseError, decodeSavedSnapshot, type CoachingStore } from "./repositories/coaching";
+import { databaseError, decodeSavedSnapshot, requireWritableSnapshot, type CoachingStore } from "./repositories/coaching";
 import { errorResponse, readBoundedJson } from "./persistence-http";
 import { PersistenceError } from "./errors";
 
@@ -49,6 +49,7 @@ export async function handlePresentations(request: Request, org: string, origin:
       if (presentations.some(p => query.id && p.id !== query.id || query.revision && p.revision !== query.revision)) throw new PersistenceError(503, "Invalid presentation response");
       return Response.json({ presentations }, { headers: { "Cache-Control": "private, no-store" } });
     }
+    requireWritableSnapshot(bundle);
     const input = saveSchema.parse(await readBoundedJson(request));
     let presentation: Presentation;
     try { presentation = validatePresentation(input.presentation, bundle); }

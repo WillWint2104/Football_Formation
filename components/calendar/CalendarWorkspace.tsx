@@ -8,6 +8,7 @@ import { CalendarApiError } from "@/lib/calendar/client";
 import { useCoaching } from "@/components/coaching/CoachingProvider";
 import { addDays, calendarDates, eventSession, isCalendarDate, latestEvents, localParts, sessionLabels } from "@/lib/calendar/schedule";
 import type { CalendarEvent } from "@/lib/domain/calendar";
+import { containsReadOnlyScenes } from "@/lib/domain/tactical-scene";
 import type { DomainBundle } from "@/lib/domain/validation";
 import { ScheduleDialog } from "./ScheduleDialog";
 import { SessionPreview } from "./SessionPreview";
@@ -53,6 +54,7 @@ export function CalendarWorkspace({ navigation }: { navigation: CalendarNavigati
   const programme = weekProgramme(bundle, date, team);
   const disabled = loading || busy || navigating || blocked || !!problem;
   const navigationDisabled = loading || busy || navigating || !!problem;
+  const previewDisabled = navigationDisabled || (blocked && !containsReadOnlyScenes(bundle.scenes));
 
   /** Reload through the shared workspace and clear page-specific editing state. */
   async function reload(id: string, switching = false) {
@@ -94,7 +96,7 @@ export function CalendarWorkspace({ navigation }: { navigation: CalendarNavigati
     onClose={() => go({ event: undefined, bookingRevision: undefined, focus:"date" })}
     focusOnOpen={!navigation.library && navigation.focus !== "date" && !editing}
     context={current ? { date, view, organization: bundle.organizationId, team: navigation.team, type: navigation.type, event: current.id, bookingRevision: current.revision } : undefined}
-    disabled={disabled} onSchedule={() => setEditing({ event: current })}
+    disabled={disabled} previewDisabled={previewDisabled} onSchedule={() => setEditing({ event: current })}
     onBrowse={browse} onCopy={current?.session ? () => go({ library: "1", session: current.session!.id, revision: current.session!.revision }) : undefined} />;
 
   return <div className={`calendar-workspace calendar-integrated calendar-programme${view === "week" ? " calendar-programme-week" : ""}${current ? " calendar-inspector-open" : ""}`} aria-busy={loading || busy || navigating}
@@ -108,7 +110,7 @@ export function CalendarWorkspace({ navigation }: { navigation: CalendarNavigati
     <div className="programme-tools-row"><div className="programme-utility-row"><div className="calendar-filters"><label>Session type<select aria-label="Session type" disabled={navigationDisabled} value={type} onChange={(e) => go({ type: e.target.value || undefined })}><option value="">All types</option><option value="fixture">Match</option>
       {Object.entries(sessionLabels).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}</select></label>
       <label>Selected date<input ref={dateControl} aria-label="Selected date" type="date" disabled={navigationDisabled} value={date} onChange={(e) => { if (isCalendarDate(e.target.value)) go({ date: e.target.value, event: undefined, bookingRevision: undefined }); }} /></label></div>
-      <button className="programme-library-action" disabled={disabled} onClick={browse}>Browse Session Library</button>
+      <button className="programme-library-action" disabled={previewDisabled} onClick={browse}>Browse Session Library</button>
     </div>
     <details className="calendar-storage-strip programme-storage" open={blocked || connectionOpen} onToggle={e => setConnectionOpen(e.currentTarget.open)}><summary className="calendar-connection"><span className="programme-storage-label">{loading ? "Loading…" : !saved ? "Illustrative sample data · not saved" : busy ? "Saving…" : blocked ? "Storage requires review" : `Saved · v${snapshot.version}`}</span><p role="status" title={message}>{message}</p><span>Connection & storage details <ChevronDown size={13} /></span></summary>
     <div className="programme-storage-controls"><div className="calendar-source"><span>{saved ? "Authenticated API · hosted staging verification remains a separate release gate." : "Synthetic examples. Sample changes disappear on reload and are never uploaded automatically."}</span><Link href="/login">Sign in</Link></div>

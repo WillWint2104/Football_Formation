@@ -8,6 +8,7 @@ import {
 import { PersistenceError } from "./errors";
 import {
   decodeSavedSnapshot,
+  requireWritableSnapshot,
   versionSchema,
   type CoachingStore,
 } from "./repositories/coaching";
@@ -104,6 +105,10 @@ export async function handlePersistence(
     const input = saveSchema.parse(await readBoundedJson(request));
     if (input.bundle.organizationId !== organizationId)
       throw new PersistenceError(400, "Organization mismatch");
+    requireWritableSnapshot(input.bundle);
+    // Inspect the current graph too: an older client could omit the advanced revisions.
+    const current = decodeSavedSnapshot(await store.load(organizationId), organizationId);
+    requireWritableSnapshot(current.bundle);
     const version = await store.save(
       organizationId,
       actor,

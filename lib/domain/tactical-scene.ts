@@ -7,10 +7,9 @@ import {
   textSchema,
 } from "./common";
 
-export const pointSchema = z.strictObject({
-  x: z.number().finite(),
-  y: z.number().finite(),
-});
+import { pathSchema, pointSchema, preflightScene, PATH_LIMITS } from "./tactical-path";
+
+export { pointSchema } from "./tactical-path";
 export const areaSchema = z.strictObject({
   origin: pointSchema,
   length: z.number().positive().finite(),
@@ -90,6 +89,7 @@ export const trackSchema = z.discriminatedUnion("kind", [
         to: pointSchema,
         movement: z.enum(["pass", "run", "press", "rotation"]),
       }),
+      pathSchema,
       z.strictObject({
         kind: z.literal("area"),
         area: areaSchema,
@@ -146,9 +146,10 @@ export const stageSchema = z
     });
   });
 
-export const tacticalSceneSchema = z
+const sceneShape = z
   .strictObject({
     ...recordShape,
+    schemaVersion: z.enum(["1.0", "1.1"]),
     revision: revisionSchema,
     units: z.literal("metres"),
     context: fieldContextSchema.optional(),
@@ -200,7 +201,11 @@ export const tacticalSceneSchema = z
         ctx.addIssue({ code: "custom", path: ["stages", si, "hiddenEntityIds"], message: "Stage visibility requires unique existing entities" });
       const movingEntities = new Set<string>();
       stage.tracks.forEach((track, ti) => {
-        if (track.kind === "annotation") return;
+        if (track.kind === "annotation") {
+          if (scene.schemaVersion === "1.0" && track.annotation.kind === "path")
+            ctx.addIssue({ code: "custom", path: ["stages", si, "tracks", ti], message: "Tactical paths require schemaVersion 1.1" });
+          return;
+        }
         const entity = entities.get(track.entityId);
         if (entity?.kind !== track.kind)
           ctx.addIssue({
@@ -218,6 +223,39 @@ export const tacticalSceneSchema = z
       });
     });
   });
+
+export const tacticalSceneSchema = z.preprocess((input, ctx) => {
+  try { preflightScene(input); }
+  catch (error) {
+    ctx.addIssue({ code: "custom", message: error instanceof Error ? error.message : "Invalid tactical scene" });
+    return z.NEVER;
+  }
+  return input;
+}, sceneShape);
+
+export const sceneCollectionSchema = z.preprocess((input, ctx) => {
+  if (!Array.isArray(input) || !input.some((scene) => scene?.schemaVersion === "1.1")) return input;
+  try {
+    if (input.length > PATH_LIMITS.scenesPerSnapshot || input.reduce((sum, scene) => sum + preflightScene(scene), 0) > PATH_LIMITS.snapshotWork)
+      throw new RangeError("Tactical snapshot exceeds aggregate path limits.");
+  } catch (error) {
+    ctx.addIssue({ code: "custom", message: error instanceof Error ? error.message : "Invalid tactical snapshot" });
+    return z.NEVER;
+  }
+  return input;
+}, z.array(tacticalSceneSchema));
+
+export function containsReadOnlyScenes(scenes: readonly { schemaVersion: string }[]) {
+  return scenes.some(scene => scene.schemaVersion !== "1.0");
+}
+
+/** Preserve future versions without presenting a different scene as the requested revision. */
+export function unsupportedSceneVersion(input: unknown) {
+  return Array.isArray(input) && input.some(scene => scene && typeof scene === "object" &&
+    typeof scene.schemaVersion === "string" && !["1.0", "1.1"].includes(scene.schemaVersion));
+}
+
+export const READ_ONLY_SCENE_MESSAGE = "TacticalScene 1.1 diagrams are available to view. Editing and saving this collection require a compatible writer.";
 
 /** View state is intentionally excluded from saved world geometry and scene revisions. */
 export const viewportSchema = z.strictObject({

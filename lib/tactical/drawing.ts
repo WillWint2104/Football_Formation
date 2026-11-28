@@ -1,3 +1,6 @@
+import { paintBodies } from "./path-bodies";
+import { paintPath, pathInkPadding, usesPathBody } from "./path-paint";
+import { pathBounds } from "./path-geometry";
 import type { TacticalEntity, TacticalScene, TrainingArea } from "../domain/tactical-scene";
 import { evaluateScene, prepareScene, type Point } from "./evaluate";
 import { fitViewport, metricGrid, worldToScreen, equipmentFootprint, screenRectangle, type FitMode, type Camera, type Projection, type Rotation } from "./viewport";
@@ -9,7 +12,7 @@ import { boxesOverlap, grassGrain, numberInk, screenCoachingPalette, screenGlyph
 export const TACTICAL_RENDERER_VERSION = "svg-2d/1.3.0";
 
 export type SvgNode = { tag: "g" | "rect" | "line" | "circle" | "path" | "polyline" | "polygon" | "text" | "title" | "defs" | "pattern" | "linearGradient" | "stop"; attrs: Record<string, string | number>; children?: SvgNode[]; text?: string };
-export type DrawingOptions = { surface?: "transparent"; areaLabels?: boolean; width: number; height: number; padding?: number; fit?: FitMode; exerciseArea?: TrainingArea; authoredArea?: TrainingArea; customArea?: TrainingArea; camera?: Camera; seconds?: number; poseStageId?: string; gridMetres?: number; guides?: boolean; labels?: boolean; paths?: "stage" | "active" | "none"; markings?: "auto" | "football" | "boundary" | "none"; rotation?: Rotation; setPieceFocus?: "delivery" | "box"; contextMask?: boolean; selectedIds?: string[]; ghosts?: { id: string; position: Point; label: string }[]; paint?: "coaching-light"; screen?: { mode: DiagramSize; id: string; sizingSeconds?: number; inspected?: string; viewer?: boolean } };
+export type DrawingOptions = { pathReveal?: { stageId: string; trackId: string; optionIds: readonly string[] }; surface?: "transparent"; areaLabels?: boolean; width: number; height: number; padding?: number; fit?: FitMode; exerciseArea?: TrainingArea; authoredArea?: TrainingArea; customArea?: TrainingArea; camera?: Camera; seconds?: number; poseStageId?: string; gridMetres?: number; guides?: boolean; labels?: boolean; paths?: "stage" | "active" | "none"; markings?: "auto" | "football" | "boundary" | "none"; rotation?: Rotation; setPieceFocus?: "delivery" | "box"; contextMask?: boolean; selectedIds?: string[]; ghosts?: { id: string; position: Point; label: string }[]; paint?: "coaching-light"; screen?: { mode: DiagramSize; id: string; sizingSeconds?: number; inspected?: string; viewer?: boolean } };
 export type DiagramDetail = { id: string; kind: "annotation" | "player"; text: string };
 export type SceneDrawing = { nodes: SvgNode[]; view: Projection; sceneId: string; revision: number; seconds: number; stage: string | null; gridSpacing: number | null; clippedEntities: number; croppedDetails: number; outsideField: number; labelCollisions: number; anchors: { id: string; world: Point; screen: Point }[]; screen?: { numberSize: number; playerDiameter: number; numbersHidden: boolean; crowded: boolean; playerOverlaps: number; deferredLabels: number; details: DiagramDetail[] } };
 const node = (tag: SvgNode["tag"], attrs: SvgNode["attrs"], text?: string, children?: SvgNode[]): SvgNode => ({ tag, attrs, ...(text === undefined ? {} : { text }), ...(children ? { children } : {}) });
@@ -27,10 +30,24 @@ export function drawScene(input: unknown, options: DrawingOptions, heldView?: Pr
   const c = light ? viewer ? viewerCoachingPalette : profile ? screenCoachingPalette : coachingLightPalette : defaultPaint;
   const numberSize = glyphs?.numberSize ?? 13;
   const scene = prepareScene(input), seconds = options.seconds ?? 0, evaluated = evaluateScene(options.poseStageId ? posePreview(scene, options.poseStageId, seconds) : scene, seconds);
-  const view = heldView ?? fitViewport(scene, {
+  const initialView = heldView ?? fitViewport(scene, {
     ...options, fit: options.fit ?? "exercise", compact, includeContextGoals: !!profile,
     padding: compact && glyphs ? Math.max(8, Math.ceil(glyphs.radius + 3)) : options.padding,
   });
+  const advanced = scene.schemaVersion === "1.1" && options.paths !== "none"
+    ? scene.stages.flatMap(stage => stage.tracks.flatMap(track =>
+      track.kind === "annotation" && track.annotation.kind === "path" ? [track.annotation] : [])) : [];
+  const neededInk = Math.max(0, ...advanced.map(path => pathInkPadding(path)));
+  const neededMetric = Math.max(0, ...advanced.map(path => pathInkPadding(path, initialView.scale) - pathInkPadding(path)));
+  const minimum = Math.min(options.width, options.height);
+  const pathScale = Math.min(compact ? .54 : 1, minimum * .24 / Math.max(1, neededInk));
+  const pathGutter = Math.min(minimum / 3, Math.max(initialView.padding, Math.ceil(neededInk * pathScale + neededMetric + 7)));
+  const fit = options.fit ?? "exercise";
+  const automatic = fit === "all" || fit === "exercise" && !scene.context && !options.exerciseArea;
+  const plan = fit === "custom" && options.surface === "transparent";
+  const view = !heldView && advanced.length && (automatic || plan) && pathGutter > initialView.padding
+    ? fitViewport(scene, { ...options, fit, padding: pathGutter, compact, includeContextGoals: !!profile })
+    : initialView;
   const p = (point: Point) => worldToScreen(point, view), nodes: SvgNode[] = [];
   const displayed = evaluated.entities.filter(entity => !evaluated.hiddenEntityIds.includes(entity.id));
   const boxAround = (point: Point, inset: number): Box => ({ x: point.x - inset, y: point.y - inset, w: 2 * inset, h: 2 * inset });
@@ -154,8 +171,16 @@ export function drawScene(input: unknown, options: DrawingOptions, heldView?: Pr
   }
   const overlays: SvgNode[] = [], labels: SvgNode[] = [];
   const outside = (point: Point) => { const q = p(point); return q.x < 8 || q.x > view.width - 8 || q.y < 8 || q.y > view.height - 8; };
+  const outsidePath = (path: typeof advanced[number]) => {
+    const b = pathBounds(path);
+    const a = p({ x: b.minX, y: b.minY }), z = p({ x: b.maxX, y: b.maxY });
+    const pixel = pathInkPadding(path);
+    const pad = pixel * pathScale + pathInkPadding(path, view.scale) - pixel;
+    return Math.min(a.x, z.x) < pad || Math.max(a.x, z.x) > view.width - pad ||
+      Math.min(a.y, z.y) < pad || Math.max(a.y, z.y) > view.height - pad;
+  };
   const croppedDetails = evaluated.paths.filter(path => !evaluated.hiddenEntityIds.includes(path.entityId)).reduce((n, path) => n + Number(path.points.some(outside)), 0)
-    + evaluated.annotations.reduce((n, { annotation: a }) => n + Number((a.kind === "note" ? [a.position] : a.kind === "arrow" ? [a.from, a.to] : [a.area.origin, { x: a.area.origin.x + a.area.length, y: a.area.origin.y + a.area.width }]).some(outside)), 0)
+    + evaluated.annotations.reduce((n, { annotation: a }) => n + Number(a.kind === "path" ? options.paths !== "none" && outsidePath(a) : (a.kind === "note" ? [a.position] : a.kind === "arrow" ? [a.from, a.to] : [a.area.origin, { x: a.area.origin.x + a.area.length, y: a.area.origin.y + a.area.width }]).some(outside)), 0)
     + displayed.filter(e => e.kind === "equipment" && equipmentFootprint(e).some(outside)).length;
   const projected = displayed.map(entity => ({ entity, screen: p(entity.position) }));
   const inFrame = ({ x, y }: Point, margin: number) => x >= margin && x <= view.width - margin && y >= margin && y <= view.height - margin;
@@ -234,6 +259,31 @@ export function drawScene(input: unknown, options: DrawingOptions, heldView?: Pr
       labels.push(node("g", { "data-annotation-id": track.id }, undefined, [...notePin, title(a.text)]));
     }
   }
+  const styled = evaluated.annotations.flatMap(track => track.annotation.kind === "path"
+    ? [{ id: track.id, path: track.annotation }] : []).sort((a, b) => (a.path.layer ?? 0) - (b.path.layer ?? 0));
+  const reveal = options.pathReveal;
+  if (reveal && (options.paths === "none" || reveal.stageId !== evaluated.stage?.id || !styled.some(track => track.id === reveal.trackId)))
+    throw new Error("Path reveal does not match the exact visible stage and track");
+  if (options.paths !== "none") for (const { id, path } of styled) {
+    const visible = reveal?.trackId === id ? reveal.optionIds : undefined;
+    const labelsOn = !compact && options.labels !== false;
+    const body = usesPathBody(path);
+    const marks = body
+      ? paintBodies(path, view, pathScale, compact, visible)
+      : paintPath(path, view, visible, labelsOn, pathScale, compact);
+    if (body && labelsOn) for (const option of path.options) {
+      if (option.label && (!visible || visible.includes(option.id))) {
+        const at = p(path.nodes.find(point => point.id === option.terminal)!.position);
+        const value = shorten(option.label, Math.max(1, Math.min(36, Math.floor((view.width - 25) / 6))));
+        const w = value.length * 6 + 12;
+        const box = placeScreen(boxAround(at, 6), w, 18);
+        if (box) labels.push(node("g", { "data-path-option-label": option.id, pointerEvents: "none" }, undefined,
+          [node("rect", { x: box.x, y: box.y, width: w, height: 18, rx: 4, fill: c.ink, fillOpacity: .94 }),
+            text({ x: box.x + 6, y: box.y + 12.5 }, value), title(option.label)]));
+      }
+    }
+    overlays.push(node("g", { "data-path-id": id, "data-path-stage": evaluated.stage!.id, pointerEvents: "none" }, undefined, marks));
+  }
   if (options.paths !== "none") for (const path of evaluated.paths) if (!evaluated.hiddenEntityIds.includes(path.entityId) && (options.paths !== "active" || path.active)) overlays.push(...arrow(path.points.map(p), path.movement, c));
   for (const ghost of options.ghosts ?? []) {
     const at = p(ghost.position);
@@ -289,7 +339,7 @@ export function drawScene(input: unknown, options: DrawingOptions, heldView?: Pr
     nodes.push(node("circle", { cx: at.x, cy: at.y, r: 7, fill: "none", stroke: "#ffe072", strokeWidth: 3, pointerEvents: "none", "data-inspection-highlight": profile!.inspected! }));
   }
   for (const track of evaluated.annotations) if (options.selectedIds?.includes(`annotation:${track.id}`)) {
-    const a = track.annotation, points = a.kind === "arrow" ? [a.from, a.to] : a.kind === "note" ? [a.position] : [a.area.origin, { x: a.area.origin.x + a.area.length, y: a.area.origin.y + a.area.width }];
+    const a = track.annotation, points = a.kind === "arrow" ? [a.from, a.to] : a.kind === "note" ? [a.position] : a.kind === "path" ? [] : [a.area.origin, { x: a.area.origin.x + a.area.length, y: a.area.origin.y + a.area.width }];
     points.map(p).forEach((q) => nodes.push(node("circle", { cx: q.x, cy: q.y, r: 5, fill: c.guide, stroke: c.ink, strokeWidth: 1, pointerEvents: "none" })));
   }
   return { nodes, view, sceneId: scene.id, revision: scene.revision, seconds: evaluated.seconds, stage: evaluated.stage?.title ?? null, gridSpacing, clippedEntities, croppedDetails, outsideField: displayed.filter(({ position: q }) => q.x < 0 || q.x > scene.field.length || q.y < 0 || q.y > scene.field.width).length, labelCollisions, anchors: displayed.map((e) => ({ id: e.id, world: { ...e.position }, screen: p(e.position) })), ...(glyphs ? { screen: { numberSize: jerseySize, playerDiameter: radius * 2, numbersHidden, crowded: compact && overlappingPlayers.size > 0, playerOverlaps: overlappingPlayers.size, deferredLabels, details } } : {}) };

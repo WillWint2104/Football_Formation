@@ -5,10 +5,10 @@ import { documentSchema } from "../domain/document";
 import { idSchema, revisionSchema } from "../domain/common";
 import { guideReferenceSchema } from "../documents/contracts";
 import { documentOptionsSchema } from "../documents/design-contracts";
-import { decodeSavedSnapshot, versionSchema } from "./repositories/coaching";
+import { decodeSavedSnapshot, requireWritableSnapshot, versionSchema } from "./repositories/coaching";
 import { errorResponse } from "./persistence-http";
 import { PersistenceError } from "./errors";
-import { createGuidePdf, PDF_RENDERER_VERSION } from "./guide-pdf";
+import { createGuidePdf } from "./guide-pdf";
 import { validatePdf } from "./pdf-validation";
 import type { DocumentContext, DocumentRoute } from "./document-http";
 
@@ -30,6 +30,7 @@ export async function handleGuideExport(request: Request, route: DocumentRoute, 
     const reference = guideReferenceSchema.parse({ session: sessionId, revision, ...(event ? { event, bookingRevision: integer(booking) } : {}) });
     const { actor, store, documents } = await authenticate(), saved = decodeSavedSnapshot(await store.load(organization), organization);
     if (saved.version !== expected) throw new PersistenceError(409, "Saved information changed; reload before exporting");
+    requireWritableSnapshot(saved.bundle);
     const cover = request.headers.get("x-guide-cover");
     if (cover !== null && !["true", "false"].includes(cover)) throw new PersistenceError(400, "Invalid document cover option");
     const options = documentOptionsSchema.parse({ template: request.headers.get("x-guide-template") ?? "auto", cover: cover === "true" });
@@ -38,7 +39,7 @@ export async function handleGuideExport(request: Request, route: DocumentRoute, 
     const id = randomUUID(), scenePins = [...new Map(generated.manifest.diagrams.map((diagram) => [`${diagram.scene.id}:${diagram.scene.revision}`, diagram.scene])).values()];
     const document = documentSchema.parse({ schemaVersion: "1.0", organizationId: organization, id, revision: 1, filename: generated.filename,
       mimeType: "application/pdf", byteLength: generated.bytes.length, storageKey: `attachment-${id}`, state: "ready",
-      source: { kind: "generated-guide", session: generated.manifest.session, scenes: scenePins, rendererVersion: PDF_RENDERER_VERSION } });
+      source: { kind: "generated-guide", session: generated.manifest.session, scenes: scenePins, rendererVersion: generated.manifest.rendererVersion } });
     const next = structuredClone(saved.bundle); next.documents.push(document);
     const record = { organization_id: organization, id, revision: 1, object_key: `${organization}/${randomUUID()}.pdf`, filename: document.filename,
       byte_length: generated.bytes.length, sha256: createHash("sha256").update(generated.bytes).digest("hex") };

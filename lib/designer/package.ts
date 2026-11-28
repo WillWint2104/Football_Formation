@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { idSchema } from "../domain/common";
-import type { TacticalScene } from "../domain/tactical-scene";
+import { containsReadOnlyScenes, unsupportedSceneVersion, type TacticalScene } from "../domain/tactical-scene";
+import { PATH_LIMITS, preflightScene } from "../domain/tactical-path";
 import { prepareScene, RENDER_LIMITS, sceneDuration } from "../tactical/evaluate";
 import { MAX_ACTIVITIES, MAX_SESSION_JSON_BYTES, portableSessionSchema, type DesignerDocument } from "./contract";
 
@@ -12,7 +13,7 @@ export const SESSION_PACKAGE_LIMITS = Object.freeze({
 });
 export type SessionPackage = {
   format: "football-formation-session-package";
-  schemaVersion: "1.0";
+  schemaVersion: "1.0" | "1.1";
   sceneNamespace: string | null;
   document: DesignerDocument;
   scenes: TacticalScene[];
@@ -36,7 +37,7 @@ export type ResolvedPackageDiagram = {
 };
 
 const envelopeSchema = z.strictObject({
-  format: z.literal("football-formation-session-package"), schemaVersion: z.literal("1.0"),
+  format: z.literal("football-formation-session-package"), schemaVersion: z.enum(["1.0", "1.1"]),
   sceneNamespace: idSchema.nullable(), document: z.unknown(), scenes: z.array(z.unknown()),
 });
 const bytes = (text: string) => new TextEncoder().encode(text).length;
@@ -154,11 +155,26 @@ function validateValue(input: unknown): PackageResult<SessionPackage> {
     const sceneBudget = over("sceneEntries", input.scenes.length, SESSION_PACKAGE_LIMITS.sceneEntries, ["scenes"]);
     if (sceneBudget.length) return failure(...sceneBudget);
   }
+  if (record(input) && (typeof input.schemaVersion === "string" && !["1.0", "1.1"].includes(input.schemaVersion) ||
+      unsupportedSceneVersion(input.scenes)))
+    return failure(issue("invalid_package", ["schemaVersion"], "This package uses an unsupported tactical scene version."));
   const header = envelopeSchema.safeParse(input);
   if (!header.success) return failure(...schemaIssues(header.error, "invalid_package", []));
   if (!record(input) || !Object.hasOwn(input, "document")) return failure(issue("invalid_package", ["document"], "The document field is required."));
   const raw = header.data, guarded = preflight(raw.document, raw.scenes);
   if (guarded.length) return failure(...guarded);
+  let aggregate = 0;
+  const advancedWork = new Map<unknown, number>();
+  try {
+    for (const scene of raw.scenes) {
+      const work = preflightScene(scene);
+      aggregate += work;
+      if (aggregate > PATH_LIMITS.snapshotWork) throw new RangeError("Package exceeds the aggregate path budget.");
+      advancedWork.set(scene, work);
+    }
+  } catch (error) {
+    return failure(issue("limit_exceeded", ["scenes"], error instanceof Error ? error.message : "Package scene work exceeded."));
+  }
   const documentText = JSON.stringify(raw.document);
   if (documentText === undefined) return failure(issue("invalid_document", ["document"], "A portable session document is required."));
   const documentBudget = over("documentBytes", bytes(documentText), SESSION_PACKAGE_LIMITS.documentBytes, ["document"]);
@@ -187,9 +203,11 @@ function validateValue(input: unknown): PackageResult<SessionPackage> {
     }
     if (!previous) {
       const c = counts(scene);
-      index.set(key, { scene, canonical: content, work: c.entities + c.stages + c.tracks + c.keyframes }); scenes.push(scene);
+      index.set(key, { scene, canonical: content, work: c.entities + c.stages + c.tracks + c.keyframes + (advancedWork.get(candidate) ?? 0) }); scenes.push(scene);
     }
   });
+  if ((raw.schemaVersion === "1.1") !== containsReadOnlyScenes(scenes))
+    diagnostics.push(issue("invalid_package", ["schemaVersion"], "The package version must match its tactical scene library."));
   let references = 0, work = 0;
   document.session.activities.forEach((activity, ai) => activity.diagrams.forEach((pin, di) => {
     references++;

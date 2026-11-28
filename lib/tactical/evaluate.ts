@@ -1,9 +1,11 @@
 import { tacticalSceneSchema, type TacticalScene, type TacticalEntity, type MovementTrack } from "../domain/tactical-scene";
 
+import { RENDER_LIMITS } from "../domain/tactical-path";
+
 export type Point = { x: number; y: number };
 export type EntityTrack = Exclude<MovementTrack, { kind: "annotation" }>;
 export type AnnotationTrack = Extract<MovementTrack, { kind: "annotation" }>;
-export const RENDER_LIMITS = { entities: 512, stages: 128, tracks: 4096, keyframes: 16_384, coordinate: 10_000, duration: 21_600 } as const;
+export { RENDER_LIMITS } from "../domain/tactical-path";
 
 /** Validate the existing schema and bound operational work without changing persisted domain contracts. */
 export function prepareScene(input: unknown): TacticalScene {
@@ -36,7 +38,7 @@ export function prepareScene(input: unknown): TacticalScene {
       if (track.kind !== "annotation") { keyframes += track.keyframes.length; track.keyframes.forEach((frame) => check(frame.position)); }
       else if (track.annotation.kind === "area") area(track.annotation.area);
       else if (track.annotation.kind === "note") check(track.annotation.position);
-      else { check(track.annotation.from); check(track.annotation.to); }
+      else if (track.annotation.kind === "arrow") { check(track.annotation.from); check(track.annotation.to); }
     }
   }
   if (tracks > RENDER_LIMITS.tracks || keyframes > RENDER_LIMITS.keyframes || sceneDuration(scene) > RENDER_LIMITS.duration)

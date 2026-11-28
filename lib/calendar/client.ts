@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { containsReadOnlyScenes, READ_ONLY_SCENE_MESSAGE, unsupportedSceneVersion } from "../domain/tactical-scene";
 import { idSchema } from "../domain/common";
 import { domainBundleSchema, MAX_DOMAIN_JSON_BYTES, type DomainBundle } from "../domain/validation";
 
@@ -13,6 +14,7 @@ export class CalendarApiError extends Error {
   constructor(public readonly status: number) {
     super(status === 401 ? "Sign in to access your saved calendar." : status === 409
       ? "Another save changed this calendar. Reload before trying again. Your change was not applied here."
+      : status === 422 ? "The selected organisation uses an unsupported tactical scene version."
       : status === 413 ? "This organisation exceeds the snapshot size limit. Contact your administrator."
       : status === 404 ? "This organisation is no longer available to your account."
       : "Saved calendar unavailable. Check your connection or staging setup and retry.");
@@ -34,13 +36,18 @@ export async function loadOrganizations(): Promise<Organization[]> {
 /** Validate the complete saved graph and its organisation before displaying any records. */
 export async function loadCalendar(organizationId: string): Promise<CalendarSnapshot> {
   idSchema.parse(organizationId);
-  const saved = calendarSnapshotSchema.parse(await request(`/api/organizations/${organizationId}/snapshot`));
+  const input = await request(`/api/organizations/${organizationId}/snapshot`);
+  if (input && typeof input === "object" && "bundle" in input && input.bundle && typeof input.bundle === "object" &&
+      "organizationId" in input.bundle && input.bundle.organizationId === organizationId && "scenes" in input.bundle &&
+      unsupportedSceneVersion(input.bundle.scenes)) throw new CalendarApiError(422);
+  const saved = calendarSnapshotSchema.parse(input);
   if (saved.bundle.organizationId !== organizationId) throw new Error("Invalid saved organisation");
   return saved;
 }
 
 /** Publish a validated full snapshot with optimistic concurrency; no automatic save retries. */
 export async function saveCalendar(saved: CalendarSnapshot, bundle: DomainBundle): Promise<CalendarSnapshot> {
+  if (containsReadOnlyScenes(saved.bundle.scenes) || containsReadOnlyScenes(bundle.scenes)) throw new Error(READ_ONLY_SCENE_MESSAGE);
   const parsed = domainBundleSchema.parse(bundle);
   if (parsed.organizationId !== saved.bundle.organizationId) throw new Error("Organisation mismatch");
   const body = JSON.stringify({ expectedVersion: saved.version, bundle: parsed });

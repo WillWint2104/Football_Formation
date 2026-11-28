@@ -4,6 +4,7 @@ import path from "node:path";
 import fontkit from "@pdf-lib/fontkit";
 import sharp from "sharp";
 import { PDFDocument } from "pdf-lib";
+import { PATH_LIMITS, preflightScene } from "../domain/tactical-path";
 import { domainBundleSchema, type DomainBundle } from "../domain/validation";
 import { resolveGuide } from "../coaching/guide";
 import { activityTotals } from "../coaching/sessions";
@@ -116,12 +117,17 @@ export async function createGuidePdf(input: DomainBundle, reference: GuideRefere
   const { session, event } = resolved, activities = session.content.activities;
   const diagramCount = activities.reduce((count, activity) => count + activity.content.diagrams.length, 0);
   if (activities.length > 100 || diagramCount > 32 || JSON.stringify(session).length > 200_000) throw new PersistenceError(413, "Guide exceeds export complexity limits");
+  const sourceScenes = new Map(bundle.scenes.map(scene => [scene.id + "@" + scene.revision, scene]));
+  const pinnedScenes = activities.flatMap(activity => activity.content.diagrams.map(pin => sourceScenes.get(pin.scene.id + "@" + pin.scene.revision)!));
+  if (pinnedScenes.reduce((sum, scene) => sum + preflightScene(scene), 0) > PATH_LIMITS.snapshotWork)
+    throw new PersistenceError(413, "Guide exceeds the path rendering budget");
+  const rendererVersion = pinnedScenes.some(scene => scene.schemaVersion === "1.1") ? PDF_RENDERER_VERSION + ";paths-1.1/1" : PDF_RENDERER_VERSION;
   const pdf = await PDFDocument.create(); pdf.registerFontkit(fontkit);
   const design = await resolveDocumentDesign(pdf, bundle.organizationId, activities.length, options, brand);
   const [regular, bold] = await fontBytes(), layout = new PdfLayout(pdf, await pdf.embedFont(regular, { subset: true }), await pdf.embedFont(bold, { subset: true }), design.pageBrand, design.cover);
-  const manifest: ExportManifest = { session: { id: session.id, revision: session.revision }, booking: event ? { id: event.id, revision: event.revision } : null, rendererVersion: PDF_RENDERER_VERSION,
+  const manifest: ExportManifest = { session: { id: session.id, revision: session.revision }, booking: event ? { id: event.id, revision: event.revision } : null, rendererVersion,
     diagrams: activities.flatMap((a) => a.content.diagrams.map((d) => ({ activity: a.id, scene: { ...d.scene }, seconds: d.representativeSeconds }))), design: design.provenance };
-  pdf.setTitle(session.content.title); pdf.setAuthor(design.pageBrand.name); pdf.setCreator(PDF_RENDERER_VERSION); pdf.setProducer(PDF_RENDERER_VERSION); pdf.setLanguage("en-AU"); pdf.setSubject(JSON.stringify(manifest));
+  pdf.setTitle(session.content.title); pdf.setAuthor(design.pageBrand.name); pdf.setCreator(rendererVersion); pdf.setProducer(rendererVersion); pdf.setLanguage("en-AU"); pdf.setSubject(JSON.stringify(manifest));
   const team = bundle.teams.find((candidate) => candidate.id === session.teamId)!;
   const teamLabel = [team.name, team.ageGroup].filter(Boolean).join(" · ");
   const coaches = session.coaches.map((assignment) => `${bundle.coaches.find((coach) => coach.id === assignment.coachId)!.displayName} (${assignment.role})`).join(" · ");
