@@ -2,16 +2,19 @@
 
 import { ChevronLeft, ChevronRight, Layers2, RotateCcw } from "lucide-react";
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { TacticalScene, TrainingArea } from "@/lib/domain/tactical-scene";
 import { coachingScreenOptions, coachingAreaWarning, coachingOpeningFrame, coachingExerciseArea } from "@/lib/tactical/coaching-view";
-import { diagramRotation, focusedFootballArea, type FootballFocus, type PageComposition, type ViewOrientation } from "@/lib/tactical/diagram-first";
+import { diagramRotation, focusedFootballArea, measuredComposition, type FootballFocus, type PageComposition, type ViewOrientation } from "@/lib/tactical/diagram-first";
 import { fitViewport, type Rotation } from "@/lib/tactical/viewport";
 import { evaluateScene } from "@/lib/tactical/evaluate";
 import { stageRanges } from "@/lib/tactical/animation";
 import type { DiagramSize } from "@/lib/tactical/screen-presentation";
 import { SceneDiagram } from "./SceneDiagram";
 import { GroundLayoutPresentation } from "./GroundLayoutPresentation";
-import type { InventoryItem } from "@/lib/tactical/grid-plan";
+import { gridDepth, gridWidth, type InventoryItem } from "@/lib/tactical/grid-plan";
+import { GroundLayoutBrief } from "./GroundLayoutBrief";
+import type { GroundPlanView } from "./TrainingGridPlanner";
 import { ViewSettings } from "./ViewSettings";
 import "./coaching-preview.css";
 
@@ -26,8 +29,8 @@ type Props = {
   workspaceTurf?: boolean;
   fit?: Frame; screenMode: DiagramSize; onFitChange?: (fit: Frame) => void;
   designer?: { commands?: ReactNode; activityId: string; equipment?: readonly InventoryItem[] };
-  presentation?: { heading: ReactNode; action: ReactNode; attachments: ReactNode; activityId: string; diagramIndex: number;
-    equipment?: readonly InventoryItem[] };
+  presentation?: { action: ReactNode; attachments: ReactNode; activityId: string; diagramIndex: number;
+    equipment?: readonly InventoryItem[]; groundBrief?: HTMLElement | null; singleDiagram?: boolean };
 };
 
 /** Accept only an already resolved owner snapshot; this adapter has no storage or save operation. */
@@ -44,6 +47,7 @@ export function CoachingDiagramPreview(props: Props) {
 function Preview({ scene, title, seconds: savedSeconds, savedStage, area, fit = "exercise", screenMode, onFitChange, presentation, workspaceTurf, designer }: Props & { savedStage: string }) {
   const isViewer = !!presentation;
   const diagramFirst = !!(presentation || designer);
+  const continuousTurf = workspaceTurf || isViewer && scene.context?.kind === "neutral";
   const opening = useMemo(() => isViewer ? coachingOpeningFrame(scene, savedSeconds, area) : undefined, [isViewer, scene, savedSeconds, area]);
   const [seconds, setSeconds] = useState(savedSeconds), [selected, setSelected] = useState(savedStage);
   const [manualFrame, setManualFrame] = useState<Frame>();
@@ -102,43 +106,53 @@ function Preview({ scene, title, seconds: savedSeconds, savedStage, area, fit = 
     {diagramFirst ? <RotateCcw size={15} aria-hidden="true" /> : `Saved moment · ${savedSeconds} s`}
   </button>;
   const pose = range && (!workspaceTurf || timed) && <label className="coaching-stage-time">Pose <input aria-label="Scene stage pose seconds" type="range" min={0} max={range.stage.durationSeconds} step={0.01} value={Math.max(0, seconds - range.start)} onChange={e => setSeconds(range.start + Number(e.target.value))} /><span>{(seconds - range.start).toFixed(1)} s</span></label>;
-  const drawing = (overlay?: ReactNode, coachingFrame?: string) => <div className={`coaching-preview-surface${workspaceTurf ? " recovery-turf" : ""}`} data-practice-context={workspaceTurf ? scene.context?.kind : undefined}><SceneDiagram scene={scene} title={title} screenMode={screenMode} sizingSeconds={savedSeconds}
-    hideEquipment={diagramFirst && !visibility.equipment} options={workspaceTurf ? { ...options, surface: "transparent", padding: diagramFirst ? options.padding : 16 } : options}
-    viewer={diagramFirst ? { overlay, coachingFrame, caption: presentation?.heading, onShowAll: frame !== "all" ? () => chooseFrame("all") : undefined,
+  const drawing = (overlay?: ReactNode, coachingFrame?: string) => <div className={`coaching-preview-surface${continuousTurf ? " recovery-turf" : ""}`} data-practice-context={continuousTurf ? scene.context?.kind : undefined}><SceneDiagram scene={scene} title={title} screenMode={screenMode} sizingSeconds={savedSeconds}
+    hideEquipment={diagramFirst && !visibility.equipment} options={continuousTurf ? { ...options, surface: "transparent", padding: diagramFirst ? options.padding : 16 } : options}
+    viewer={diagramFirst ? { overlay, coachingFrame, contextualDetails: isViewer, onShowAll: frame !== "all" ? () => chooseFrame("all") : undefined,
       frameNote: frame === "all" && opening?.fit === "all"
         ? opening.omitArea ? "Fit all · This attachment sits outside the activity area." : "Fit all · Includes content beyond the exercise boundary."
         : undefined } : undefined} /></div>;
   const warning = coachingAreaWarning(scene, area);
-  const recovered = (overlay?: ReactNode, caption?: string, planSettings?: ReactNode, planRatio?: number, stationPicker?: ReactNode) => {
+  const recovered = (overlay?: ReactNode, caption?: string, planSettings?: ReactNode, ground?: GroundPlanView) => {
     const target = fitViewport(scene, { ...options, width:1000, height:640, fit:options.fit ?? frame }).target;
     const turned = options.rotation === 90 || options.rotation === 270;
     const length = target.maxX - target.minX, width = target.maxY - target.minY;
     const physicalRatio = turned ? width / length : length / width;
-    const ratio = Math.min(4, Math.max(.32, overlay ? planRatio ? planRatio + .1 : 1.9 : physicalRatio));
+    const groundBounds = ground && !ground.overview && (ground.focused?.station.extent ?? ground.plan.extent);
+    const groundAspect = groundBounds ? gridWidth(groundBounds) / gridDepth(groundBounds) : undefined;
+    const ratio = Math.min(4, Math.max(.32, physicalRatio));
     const half = focus !== "authored" || (scene.context?.kind === "pitch" && scene.context.region.endsWith("-half"));
-    let composition = layout;
-    if (composition === "auto") {
-      if (overlay || physicalRatio >= 1.24) composition = "wide";
-      if (!overlay && frame !== "pitch" && half) composition = "vertical";
-      if (composition === "auto") composition = "balanced";
-    }
-    return <div className="coaching-diagram-preview diagram-first-preview" data-saved-time={savedSeconds} data-composition={composition}>
+    let recommended = measuredComposition(groundAspect ?? physicalRatio);
+    if (ground?.overview) recommended = "wide";
+    if (!ground && frame !== "pitch" && half) recommended = "vertical";
+    const composition = layout === "auto" ? recommended : layout;
+    const hasGroundBrief = ground && presentation?.groundBrief;
+    const heading = ground?.focused ? title + " — " + ground.focused.label : title;
+    return <div className="coaching-diagram-preview diagram-first-preview" data-saved-time={savedSeconds} data-composition={composition}
+      data-recommended-composition={recommended} data-repeated-stations={ground && !ground.plan.authored && ground.plan.stations.length > 1 || undefined}>
       <div className="diagram-first-toolbar" aria-label="Diagram controls">
+        {presentation && <div className="viewer-board-title">
+          <h2>{heading}</h2>
+          <p>{presentation.singleDiagram && "Diagram 1 of 1 · "}{range ? `Stage ${index + 1} of ${ranges.length}` : "Static diagram"}</p>
+        </div>}
         {designer?.commands || presentation?.attachments}
         <div className="diagram-first-stage-nav" role="group" aria-label="Authored stage navigation">
           {range && ranges.length > 1 ? <>
             <button type="button" aria-label="Previous scene stage" aria-disabled={index <= 0} onClick={() => choose(index - 1)}><ChevronLeft size={16} aria-hidden="true" /></button>
             <select ref={stageSelect} aria-label="Scene stage" value={selected} title={range.stage.title}
               onChange={event => choose(ranges.findIndex(item => item.stage.id === event.target.value))}>
-              {ranges.map((item, i) => <option key={item.stage.id} value={item.stage.id}>Stage {i + 1} · {item.stage.title}</option>)}
+              {ranges.map((item, i) => <option key={item.stage.id} value={item.stage.id}>
+                {!isViewer && `Stage ${i + 1} · `}
+                {item.stage.title}
+              </option>)}
             </select>
             <button type="button" aria-label="Next scene stage" aria-disabled={index === ranges.length - 1} onClick={() => choose(index + 1)}><ChevronRight size={16} aria-hidden="true" /></button>
-          </> : <span><Layers2 size={14} aria-hidden="true" />Static diagram</span>}
+          </> : !isViewer && <span><Layers2 size={14} aria-hidden="true" />Static diagram</span>}
           {reset}
         </div>
         <div className="diagram-first-toolbar-end">
-          {stationPicker}
-          <ViewSettings>
+          {!hasGroundBrief && (isViewer || ground?.focused) && ground?.picker}
+          <ViewSettings compact={isViewer}>
             <div className="diagram-first-fields">
               <label>Page layout<select data-view-focus value={layout} onChange={event => setLayout(event.target.value as PageComposition)}>
                 <option value="auto">Auto</option><option value="wide">Wide tactical</option><option value="balanced">Balanced practice</option><option value="vertical">Vertical tactical</option>
@@ -162,14 +176,15 @@ function Preview({ scene, title, seconds: savedSeconds, savedStage, area, fit = 
         </div>
       </div>
       {warning && <p className="coaching-area-warning" role="status">{warning}</p>}
-      <div className="diagram-first-frame" data-ground-layout={overlay ? "true" : undefined}
-        style={{ "--diagram-first-ratio":ratio } as CSSProperties}>{drawing(overlay, caption)}</div>
+      <div className="diagram-first-frame" data-ground-layout={groundBounds ? "true" : undefined} data-ground-overview={ground?.overview || undefined}
+        style={{ "--diagram-first-ratio":ratio, "--ground-aspect":groundAspect } as CSSProperties}>{drawing(overlay, caption)}</div>
+      {ground && hasGroundBrief && createPortal(<GroundLayoutBrief view={ground} />, hasGroundBrief)}
     </div>;
   };
   if (diagramFirst) return presentation || designer && scene.context?.kind === "neutral" ? <GroundLayoutPresentation scene={scene}
     identity={JSON.stringify([presentation?.activityId ?? designer?.activityId,presentation?.diagramIndex,scene.organizationId,scene.id,scene.revision,savedSeconds,area])}
     seconds={seconds} savedSeconds={savedSeconds} stage={selected} options={options}
-    equipment={presentation?.equipment ?? designer?.equipment ?? []} visibility={visibility}>{recovered}</GroundLayoutPresentation> : recovered();
+    equipment={presentation?.equipment ?? designer?.equipment ?? []} visibility={visibility} recommendArrangement={isViewer}>{recovered}</GroundLayoutPresentation> : recovered();
   return <div className="coaching-diagram-preview" data-saved-time={savedSeconds}>
     <div className="coaching-scene-controls">{workspaceTurf && !timed ? <strong>Static diagram</strong> : stageNavigation}{pose}{fitControls}{reset}</div>
     {warning && <p className="coaching-area-warning" role="status">{warning}</p>}

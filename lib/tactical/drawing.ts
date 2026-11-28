@@ -12,7 +12,7 @@ import { boxesOverlap, grassGrain, numberInk, screenCoachingPalette, screenGlyph
 export const TACTICAL_RENDERER_VERSION = "svg-2d/1.3.0";
 
 export type SvgNode = { tag: "g" | "rect" | "line" | "circle" | "path" | "polyline" | "polygon" | "text" | "title" | "defs" | "pattern" | "linearGradient" | "stop"; attrs: Record<string, string | number>; children?: SvgNode[]; text?: string };
-export type DrawingOptions = { pathReveal?: { stageId: string; trackId: string; optionIds: readonly string[] }; surface?: "transparent"; areaLabels?: boolean; width: number; height: number; padding?: number; fit?: FitMode; exerciseArea?: TrainingArea; authoredArea?: TrainingArea; customArea?: TrainingArea; camera?: Camera; seconds?: number; poseStageId?: string; gridMetres?: number; guides?: boolean; labels?: boolean; paths?: "stage" | "active" | "none"; markings?: "auto" | "football" | "boundary" | "none"; rotation?: Rotation; setPieceFocus?: "delivery" | "box"; contextMask?: boolean; selectedIds?: string[]; ghosts?: { id: string; position: Point; label: string }[]; paint?: "coaching-light"; screen?: { mode: DiagramSize; id: string; sizingSeconds?: number; inspected?: string; viewer?: boolean } };
+export type DrawingOptions = { pathReveal?: { stageId: string; trackId: string; optionIds: readonly string[] }; surface?: "transparent"; areaLabels?: boolean; width: number; height: number; padding?: number; fit?: FitMode; exerciseArea?: TrainingArea; authoredArea?: TrainingArea; customArea?: TrainingArea; camera?: Camera; seconds?: number; poseStageId?: string; gridMetres?: number; guides?: boolean; labels?: boolean; paths?: "stage" | "active" | "none"; markings?: "auto" | "football" | "boundary" | "none"; rotation?: Rotation; setPieceFocus?: "delivery" | "box"; contextMask?: boolean; selectedIds?: string[]; ghosts?: { id: string; position: Point; label: string }[]; paint?: "coaching-light"; screen?: { mode: DiagramSize; id: string; sizingSeconds?: number; inspected?: string; viewer?: boolean; labelArea?: TrainingArea } };
 export type DiagramDetail = { id: string; kind: "annotation" | "player"; text: string };
 export type SceneDrawing = { nodes: SvgNode[]; view: Projection; sceneId: string; revision: number; seconds: number; stage: string | null; gridSpacing: number | null; clippedEntities: number; croppedDetails: number; outsideField: number; labelCollisions: number; anchors: { id: string; world: Point; screen: Point }[]; screen?: { numberSize: number; playerDiameter: number; numbersHidden: boolean; crowded: boolean; playerOverlaps: number; deferredLabels: number; details: DiagramDetail[] } };
 const node = (tag: SvgNode["tag"], attrs: SvgNode["attrs"], text?: string, children?: SvgNode[]): SvgNode => ({ tag, attrs, ...(text === undefined ? {} : { text }), ...(children ? { children } : {}) });
@@ -217,8 +217,12 @@ export function drawScene(input: unknown, options: DrawingOptions, heldView?: Pr
     if (boxes.some((occupied) => boxesOverlap(box, occupied))) labelCollisions++;
     boxes.push(box); return box;
   };
+  const labelArea = profile?.labelArea;
+  const labelFrame = labelArea && screenRectangle(labelArea.origin, labelArea.length, labelArea.width, view);
+  const labelWidth = labelFrame?.width ?? view.width;
+  const labelHeight = labelFrame?.height ?? view.height;
   const placeScreen = (anchor: Box, w: number, h: number) => {
-    const box = screenLabelBox(anchor, w, h, boxes, view.width, view.height);
+    const box = screenLabelBox(anchor, w, h, boxes, labelWidth, labelHeight, labelFrame);
     if (box) boxes.push(box);
     else deferredLabels++;
     return box;
@@ -237,7 +241,7 @@ export function drawScene(input: unknown, options: DrawingOptions, heldView?: Pr
       const bounds = screenRectangle(a.area.origin, a.area.length, a.area.width, view);
       if (viewer && (bounds.x >= view.width || bounds.y >= view.height || bounds.x + bounds.width <= 0 || bounds.y + bounds.height <= 0)) continue;
       const glyphWidth = viewer ? 7.8 : profile ? 6.6 : 6.2;
-      const limit = profile ? Math.min(35, Math.floor((view.width - 18) / glyphWidth)) : 35;
+      const limit = profile ? Math.min(35, Math.max(1, Math.floor((labelWidth - 18) / glyphWidth))) : 35;
       const value = shorten(a.label, limit), w = Math.min(view.width - 6, value.length * glyphWidth + 12);
       const box = profile ? placeScreen({ x: bounds.x, y: bounds.y, w: bounds.width, h: bounds.height }, w, viewer ? 21 : 17)
         : place([at.y + 4, at.y - 42, at.y + a.area.width * view.scale - 23, at.y + 24, at.y + a.area.width * view.scale - 46, 4, view.height - 24].flatMap((y) => [at.x + 7, at.x + a.area.length * view.scale - w - 7, at.x + (a.area.length * view.scale - w) / 2].map((x) => ({ x, y, w, h: 17 }))));
@@ -253,7 +257,7 @@ export function drawScene(input: unknown, options: DrawingOptions, heldView?: Pr
         overlays.push(node("g", { "data-annotation-id": track.id }, undefined, [...notePin, title(a.text)]));
         continue;
       }
-      const content = shorten(a.text, Math.min(45, Math.floor((view.width - 22) / 6.2))), w = Math.min(view.width - 6, content.length * 6.2 + 16);
+      const content = shorten(a.text, Math.min(45, Math.max(1, Math.floor((labelWidth - 22) / 6.2)))), w = Math.min(view.width - 6, content.length * 6.2 + 16);
       const box = profile ? placeScreen(boxAround(at, 5), w, 23) : place([{ x: at.x, y: at.y - 15, w, h: 23 }, { x: at.x, y: at.y + 15, w, h: 23 }, { x: at.x - w, y: at.y - 40, w, h: 23 }]);
       if (box) notePin.push(node("rect", { x: box.x, y: box.y, width: w, height: 23, rx: viewer ? 6 : 4, fill: c.ink, fillOpacity: 0.9, ...(viewer ? { stroke: c.line, strokeOpacity: .33 } : {}) }), text({ x: box.x + 8, y: box.y + 15 }, content));
       labels.push(node("g", { "data-annotation-id": track.id }, undefined, [...notePin, title(a.text)]));
@@ -274,7 +278,7 @@ export function drawScene(input: unknown, options: DrawingOptions, heldView?: Pr
     if (body && labelsOn) for (const option of path.options) {
       if (option.label && (!visible || visible.includes(option.id))) {
         const at = p(path.nodes.find(point => point.id === option.terminal)!.position);
-        const value = shorten(option.label, Math.max(1, Math.min(36, Math.floor((view.width - 25) / 6))));
+        const value = shorten(option.label, Math.max(1, Math.min(36, Math.floor((labelWidth - 25) / 6))));
         const w = value.length * 6 + 12;
         const box = placeScreen(boxAround(at, 6), w, 18);
         if (box) labels.push(node("g", { "data-path-option-label": option.id, pointerEvents: "none" }, undefined,

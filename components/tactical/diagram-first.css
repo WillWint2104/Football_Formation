@@ -112,7 +112,7 @@
   border-radius:8px;
   background:#edf3f8;
 }
-.diagram-first-frame[data-ground-layout="true"] { --diagram-footnote:22px; }
+.diagram-first-frame[data-ground-layout="true"] { --diagram-footnote:22px; --ground-headroom:26px; }
 .diagram-first-frame > .coaching-preview-surface {
   flex:1 1 auto!important;
   width:100%;
@@ -137,8 +137,10 @@
   overflow:hidden;
 }
 .diagram-first-frame[data-ground-layout="true"] .coaching-preview-surface .scene-diagram {
-  width:calc(100cqw - 8px);
-  height:calc(100cqh - var(--diagram-footnote) - 4px)!important;
+  --ground-gutter:48px;
+  place-self:start center;
+  width:min(calc(100cqw - 8px),calc((100cqh - var(--ground-headroom) - var(--ground-gutter)) * var(--ground-aspect) + var(--ground-gutter)));
+  height:min(calc(100cqh - var(--ground-headroom)),calc((100cqw - 8px - var(--ground-gutter)) / var(--ground-aspect) + var(--ground-gutter)))!important;
 }
 .diagram-first-frame .screen-diagram-footer {
   padding:2px 6px;
@@ -148,8 +150,6 @@
   color:#335672;
   border-top:1px solid #d9e5ee;
 }
-.viewer-tactical:has(.diagram-first-preview) .diagram-first-frame[data-ground-layout="true"] { min-height:432px; }
-.viewer-tactical:has(.diagram-first-preview) .diagram-first-preview { flex:1 1 0; }
 .viewer-tactical:fullscreen .diagram-first-frame { flex:1; }
 .viewer-tactical:fullscreen .viewer-activity-arrows { justify-content:center; margin-block-start:6px; }
 
@@ -161,10 +161,6 @@
     top:0;
     right:0;
   }
-  .viewer-workspace:has(.diagram-first-preview) { grid-template-columns:minmax(0,1fr) clamp(302px,26%,455px); gap:12px; }
-  .viewer-workspace:has(.diagram-first-preview[data-composition="vertical"]) { grid-template-columns:minmax(0,1fr) clamp(340px,31%,520px); }
-  .viewer-workspace:has(.diagram-first-preview[data-composition="balanced"]) { grid-template-columns:minmax(0,1fr) clamp(320px,29%,480px); }
-  .session-viewer:not(:has(.viewer-guidance)) .viewer-workspace { grid-template-columns:minmax(0,1fr); }
   .session-designer.designer-tactical-workspace .designer-practice-layout[data-guidance-open=true]:has(.diagram-first-preview) {
     grid-template-columns:minmax(0,1fr) clamp(250px,19.5vw,340px);
   }
@@ -209,7 +205,6 @@
 .session-designer .diagram-first-toolbar .diagram-first-stage-nav > select { max-width:136px; }
 .session-designer .diagram-first-toolbar select[aria-label="Attached diagram"] { max-width:118px; text-overflow:ellipsis; }
 .session-designer .diagram-first-popover label { font-size:12px; }
-.session-viewer[data-activity-rail-closed] { grid-template-rows:auto minmax(385px,1fr) auto; }
 @media (min-width:1024px) and (max-width:1440px) {
   .session-designer .diagram-first-toolbar .diagram-first-manage-label { display:none; }
   .session-designer .diagram-first-toolbar .diagram-first-stage-nav > select { width:112px; }

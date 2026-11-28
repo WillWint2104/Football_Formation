@@ -15,9 +15,9 @@ const directory = process.env.DIAGRAM_FIRST_EVIDENCE;
 const viewerUrl = "/sessions/view?" + new URLSearchParams({ session:fixture.session.id, revision:String(fixture.session.revision),
   organization:fixture.bundle.organizationId, booking:"sample-4", bookingRevision:"1" });
 const capture = async (page:Page, name:string, project:string) => {
-  if (!directory || project !== "laptop") return;
+  if (!directory) return;
   await page.evaluate(async () => { scrollTo({ top:0, behavior:"instant" }); await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))); });
-  await page.screenshot({ path:join(directory,name + ".png") });
+  await page.screenshot({ path:join(directory,project + "-" + name + ".png") });
 };
 async function settings(scope:Locator) {
   await scope.getByRole("button", { name:"View settings", exact:true }).click();
@@ -29,7 +29,9 @@ async function ground(scope:Locator) {
   const panel = await settings(scope);
   await panel.getByRole("button", { name:"Grid plan", exact:true }).click();
   await panel.getByRole("combobox", { name:"Station count" }).selectOption("4");
-  await panel.getByRole("combobox", { name:"Station arrangement" }).selectOption("grid");
+  const arrangement = panel.getByRole("combobox", { name:"Station arrangement" });
+  if (await arrangement.locator('option[value="auto"]').count()) await expect(arrangement).toHaveValue("auto");
+  else await arrangement.selectOption("grid");
   await panel.getByRole("button", { name:"Close view settings" }).click();
   const grid = scope.locator(".p6c-grid-board[data-ready=true]");
   await expect(grid.locator("rect[data-area-source]")).toHaveCount(4);
@@ -157,6 +159,67 @@ test("real Designer and Viewer present the five measured diagrams with one toolb
     Object.assign(caseStats[i],{viewer:v});
   }
   if(directory) await writeFile(join(directory,info.project.name+"-measurements.json"),JSON.stringify(caseStats,null,2));
+  const stationBoard = work.locator(".p6c-grid-board[data-ready=true]");
+  const plan = () => stationBoard.evaluate(node => JSON.parse(node.getAttribute("data-plan-metrics")!));
+  const square = await plan();
+  expect(square.plan.map((station: { offset: { x: number; y: number } }) => station.offset))
+    .toEqual([{ x:0, y:0 }, { x:15, y:0 }, { x:0, y:15 }, { x:15, y:15 }]);
+  const accepted = await measure(work);
+  expect(accepted.boundary![0]).toBeGreaterThanOrEqual(472);
+  if (info.project.name === "laptop") expect(accepted.boundary![0]).toBeLessThanOrEqual(474);
+  expect(accepted.boundary![0]).toBeCloseTo(accepted.boundary![1], 0);
+  const preview = work.locator(".diagram-first-preview");
+  await expect(preview).toHaveAttribute("data-composition", "balanced");
+  await expect(page.getByText("7 players per station", { exact:true })).toBeVisible();
+  const picker = page.getByRole("combobox", { name:"Inspect station" });
+  await picker.selectOption("planning-2");
+  await expect(work.getByRole("heading", { name:"Four-station Rondo — Station B" })).toBeVisible();
+  await expect(page.getByRole("tabpanel", { name:"Coaching", exact:true }).getByText("Station B · Illustrative copy", { exact:true })).toBeVisible();
+  const focus = await plan();
+  expect(focus.anchors.map((anchor: { world: unknown }) => anchor.world))
+    .toEqual(square.anchors.map((anchor: { world: unknown }) => anchor.world));
+  await capture(page, "viewer-station-focus", info.project.name);
+  await picker.selectOption("");
+  let planSettings = await settings(work);
+  await planSettings.getByRole("combobox", { name:"Station arrangement" }).selectOption("row");
+  await planSettings.getByRole("button", { name:"Close view settings" }).click();
+  await expect(preview).toHaveAttribute("data-composition", "wide");
+  const row = await plan();
+  expect(row.plan.map((station: { offset: { x: number; y: number } }) => station.offset))
+    .toEqual([{ x:0, y:0 }, { x:15, y:0 }, { x:30, y:0 }, { x:45, y:0 }]);
+  await capture(page, "viewer-horizontal-stations", info.project.name);
+  const beforeSettings = await stationBoard.boundingBox();
+  planSettings = await settings(work);
+  expect(await stationBoard.boundingBox()).toEqual(beforeSettings);
+  await capture(page, "viewer-view-settings", info.project.name);
+  await planSettings.getByRole("combobox", { name:"Page layout" }).selectOption("vertical");
+  await expect(preview).toHaveAttribute("data-composition", "vertical");
+  expect((await plan()).plan).toEqual(row.plan);
+  await planSettings.getByRole("combobox", { name:"Page layout" }).selectOption("auto");
+  await expect(preview).toHaveAttribute("data-composition", "wide");
+  await planSettings.getByRole("button", { name:"Coaching Overview" }).click();
+  await planSettings.getByRole("button", { name:"Close view settings" }).click();
+  await expect(work.locator(".p6d-overview-panel .p6c-grid-board[data-ready=true]")).toHaveCount(4);
+  await capture(page, "viewer-coaching-overview", info.project.name);
+
+  await sequence.getByRole("button", { name:/Vertical attacking half/ }).click();
+  const football = await settings(work);
+  await football.getByRole("combobox", { name:"Football view" }).selectOption("defensive-half");
+  await football.getByRole("button", { name:"Close view settings" }).click();
+  const defensive = await measure(work);
+  expect(defensive.frameLength).toBeCloseTo(54.5, 1);
+  expect(defensive.frameWidth).toBeCloseTo(68, 1);
+  expect(defensive.rotation).toBe(270);
+  expect(defensive.seconds).toBe(1.5);
+  await capture(page, "viewer-defensive-half", info.project.name);
+  await (await settings(work)).getByRole("button", { name:"Fit pitch", exact:true }).click();
+  await football.getByRole("button", { name:"Close view settings" }).click();
+  const full = await measure(work);
+  expect(full.frameLength).toBeGreaterThanOrEqual(105);
+  expect(full.frameWidth).toBeGreaterThanOrEqual(68);
+  expect(full.rotation).toBe(0);
+  await capture(page, "viewer-full-pitch", info.project.name);
+
   await sequence.getByRole("button",{name:/Attacking corner/}).click();
   const controls=await settings(work);
   await controls.getByRole("button",{name:"Fit all",exact:true}).click();
@@ -169,7 +232,55 @@ test("real Designer and Viewer present the five measured diagrams with one toolb
   await expect(coaching).toBeVisible();
   await page.getByRole("button",{name:"Show activities",exact:true}).click();
   await page.getByRole("button",{name:"Hide coaching",exact:true}).click();
-  await expect(coaching).toBeHidden();
+  await expect(page.locator("#viewer-coaching-content")).toBeHidden();
   await expect(sequence).toBeVisible();
   expect(writes).toEqual([]);
+});
+
+test("authored vertical stations keep saved positions and scale when shown or inspected", async ({ page }, info) => {
+  const bundle = structuredClone(fixture.bundle);
+  const scene = bundle.scenes.find(item => item.id === "stations" && item.revision === 3)!;
+  scene.field.width = 57;
+  const activity = bundle.sessions.find(item => item.id === fixture.session.id && item.revision === fixture.session.revision)!.content.activities[4];
+  activity.content.area = null;
+  const positions = [0, 15, 30, 45];
+  scene.stages[0].tracks.push(...positions.map((y, index) => ({
+    id: "station-area-" + index, kind:"annotation" as const, visibleFrom:0, visibleUntil:4,
+    annotation:{ kind:"area" as const, area:{ origin:{ x:0, y }, length:12, width:12 }, label:"Area " + (index + 1) },
+  })));
+  const snapshot = JSON.stringify(bundle);
+  await page.route("**/api/organizations/*/snapshot", route=>route.request().method()==="GET"
+    ? route.fulfill({json:{version:1,bundle}}) : route.abort());
+  await page.goto(viewerUrl + "&activity=stations");
+  const workspace = page.getByRole("region", { name:"Tactical workspace" });
+  const panel = await settings(workspace);
+  await panel.getByRole("button", { name:"Grid plan", exact:true }).click();
+  await expect(panel.getByRole("combobox", { name:"Station arrangement" })).toHaveCount(0);
+  await panel.getByRole("button", { name:"Close view settings" }).click();
+  await expect(workspace.locator(".diagram-first-preview")).toHaveAttribute("data-composition", "vertical");
+  const board = workspace.locator(".p6c-grid-board[data-ready=true]");
+  const read = () => board.evaluate(node => JSON.parse(node.getAttribute("data-plan-metrics")!));
+  const original = await read();
+  expect(original).toMatchObject({ authored:true, revision:3, seconds:1.5, clearance:null });
+  expect(original.plan.map((station: { area:unknown; offset:unknown }) => [station.area, station.offset]))
+    .toEqual(positions.map(y => [{origin:{x:0,y},length:12,width:12},{x:0,y:0}]));
+  const areas = await board.locator("rect[data-area-source=authored]").evaluateAll(nodes =>
+    nodes.map(node => ({ width:Number(node.getAttribute("width")), height:Number(node.getAttribute("height")) })));
+  expect(areas).toHaveLength(4);
+  for (const area of areas) {
+    expect(area.width).toBeCloseTo(area.height, 5);
+    expect(area.width / 12).toBeCloseTo(original.scale, 5);
+  }
+  await capture(page, "viewer-vertical-stations", info.project.name);
+  await page.getByRole("button", { name:"Hide coaching", exact:true }).click();
+  await workspace.getByRole("button", { name:"Inspect Area 2", exact:true }).press("Enter");
+  const picker = workspace.getByRole("combobox", { name:"Inspect station" });
+  await expect(picker).toBeFocused();
+  await expect(workspace.getByRole("heading", { name:"Four-station Rondo — Area 2" })).toBeVisible();
+  const focused = await read();
+  expect(focused.plan).toEqual(original.plan);
+  await picker.selectOption("");
+  await expect(picker).toBeFocused();
+  await expect(workspace.getByRole("heading", { name:"Four-station Rondo", exact:true })).toBeVisible();
+  expect(JSON.stringify(bundle)).toBe(snapshot);
 });
