@@ -42,11 +42,14 @@ test("U02 refresh resumes overview, selected activity and exact diagram; stale p
   await page.getByRole("button", { name: "Edit session", exact: true }).click();
   await expect(page.locator(".designer-selected-heading h2")).toHaveText("11v11 Team Shape");
   await rail.getByRole("button", { name: /5v2 Rondo/ }).click();
-  await diagrams(page).getByRole("button", { name: /^Diagram 2 / }).click();
+  const attached = diagrams(page).getByRole("combobox", { name: "Attached diagram", exact: true });
+  await attached.selectOption({ label: "Diagram 2 · example-rondo · r2 · 4 s" });
   await expect.poll(() => page.evaluate(key => JSON.parse(sessionStorage.getItem(key) ?? "{}").diagrams?.[0]?.revision, key)).toBe(2);
   await page.reload();
   await expect(page.locator(".designer-selected-heading h2")).toHaveText("5v2 Rondo");
-  await expect(diagrams(page).getByRole("button", { name: /^Diagram 2 / })).toHaveAttribute("aria-pressed", "true");
+  await expect(attached.locator("option:checked")).toHaveText("Diagram 2 · example-rondo · r2 · 4 s");
+  await expect(diagrams(page).locator(".scene-diagram")).toHaveAttribute("data-revision", "2");
+  await expect(diagrams(page).locator(".scene-diagram")).toHaveAttribute("data-time", "4");
   await page.screenshot({ path: info.outputPath("u02-after-refresh.png") });
   await page.evaluate(key => { const value = JSON.parse(sessionStorage.getItem(key)!); value.digest = "0".repeat(64); sessionStorage.setItem(key, JSON.stringify(value)); }, key);
   await page.reload();

@@ -33,14 +33,14 @@ test("actual B4a and B4b workspace comparisons with rendered exercise measuremen
   if(phase === "after") { expect(measurement.exerciseBoundary!.height).toBeGreaterThan(200); expect(measurement.canvas!.y+measurement.canvas!.height).toBeLessThanOrEqual(page.viewportSize()!.height); expect(measurement.exerciseBoundary!.width/measurement.exerciseBoundary!.height).toBeCloseTo(1,4); }
   await panel(page).getByRole("button",{name:"Expand diagram",exact:true}).click(); const modal=page.getByRole("dialog",{name:"Expanded activity diagram",exact:true}); await expect(modal).toBeVisible();
   await capture(page,info,"focused",modal.locator(".scene-diagram"));await page.keyboard.press("Escape");
-  await panel(page).getByRole("button",{name:/Diagram 2 .*example-rondo/}).click();await expect(attached(page)).toHaveAttribute("data-time","4");await capture(page,info,"multiple");
+  await panel(page).getByRole("combobox",{name:"Attached diagram",exact:true}).selectOption({label:"Diagram 2 · example-rondo · r2 · 4 s"});await expect(attached(page)).toHaveAttribute("data-time","4");await capture(page,info,"multiple");
   await panel(page).getByRole("button",{name:"Edit Diagram",exact:true}).click(); await expect(page.getByRole("region",{name:"Local tactical editor",exact:true})).toBeVisible(); await capture(page,info,"local-editor",page.locator(".editor-surface .scene-diagram"));
 });
 
 test("diagram selection survives activity navigation; coaching panels scroll independently and preserve unsaved text", async({page},info)=>{
   await open(page); const planId=new URL(page.url()).searchParams.get("localPlan")!;
   const before=await page.evaluate(id=>window.companionTest.browserCompanionRepository().read(id),planId);
-  await panel(page).getByRole("button",{name:/Diagram 2 .*example-rondo/}).click();
+  await panel(page).getByRole("combobox",{name:"Attached diagram",exact:true}).selectOption({label:"Diagram 2 · example-rondo · r2 · 4 s"});
   const rail=page.getByRole("navigation",{name:"Session activities",exact:true});
   await rail.getByRole("button",{name:/11v11 Team Shape/}).click();await rail.getByRole("button",{name:/5v2 Rondo/}).click();
   await expect(attached(page)).toHaveAttribute("data-time","4"); await expect(attached(page)).toHaveAttribute("data-revision","2");
