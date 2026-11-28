@@ -30,7 +30,7 @@ function scene(id: string, title: string, context: Context, length: number, widt
   });
 }
 
-export function diagramFirstFixture() {
+export function diagramFirstFixture({ defensiveHalf = false } = {}) {
   const bundle = libraryPreviewExample(), pkg = companionExample();
   const sample = bundle.sessions.find(session => session.content.title === "Rondos & Positional Play")!;
   const stations = scene("stations", "Station A · saved setup", neutral, 12, 12, square, 2, [3.1, 3.5],
@@ -45,25 +45,32 @@ export function diagramFirstFixture() {
     [[58, 35], [67, 14], [66, 55], [76, 35], [88, 13], [89, 52], [94, 33],
       [71, 25], [74, 47], [87, 28], [88, 41], [102, 34]], 5, [60, 33],
     [[[60, 33], [66, 16.5], "pass"], [[69, 14], [85.5, 13], "pass"], [[78.3, 35], [92, 34], "run"]]);
+  const defensive = defensiveHalf ? scene("defensive-half", "Hold the block and force play wide",
+    { ...pitch, region: "defensive-half" }, 105, 68,
+    [[7, 34], [19, 12], [18, 27], [18, 43], [19, 56], [31, 26], [30, 42],
+      [44, 12], [39, 27], [40, 40], [44, 55], [28, 49]], 5, [40, 42],
+    [[[40, 42], [44, 54], "pass"], [[30, 42], [37, 44], "press"], [[18, 43], [23, 48], "run"]]) : null;
   const setPiece = scene("set-piece", "Right-side corner · near-post run",
     { ...pitch, region: "set-piece", setPiece: { type: "corner", phase: "attacking", side: "right" } }, 105, 68,
     [[102, 66.2], [86, 43], [89, 33], [93, 25], [81, 51], [102, 34], [97, 42], [96, 33], [99, 26], [88, 49]], 5, [104.2, 67.2],
     [[[102.8, 65.9], [98, 41], "pass"], [[87.7, 43], [95, 40.5], "run"], [[90.1, 33.4], [95, 32.4], "run"]]);
   setPiece.stages[0].tracks.push({ id:"near-post", kind:"annotation", visibleFrom:0, visibleUntil:4,
     annotation:{ kind:"area", area:{ origin:{ x:95, y:37 }, length:6, width:8 }, label:"Near-post target" } });
-  const scenes = [rondo, game, vertical, setPiece, stations];
+  const scenes = [rondo, game, defensive ?? vertical, setPiece, stations];
   const examples = [
     ["Square Rondo", 12, "Receive side-on and find the free player.", "Play 5v2. Rotate the defenders after a regain.", "Add a one-touch pass after every third pass."],
     ["Small-sided transition game", 18, "Attack quickly when possession changes.", "Play 5v5 to two mini-goals. Restart with the closest spare ball.", "Give the team in possession six seconds to finish."],
-    ["Vertical attacking half", 20, "Release a runner beyond the back line.", "Start at halfway. Play to the wide teammate, then time the central run to attack the box.", "Allow a defender to track the run from midfield."],
+    defensiveHalf
+      ? ["Defending in a compact block", 20, "Protect central passing lanes and press when the ball travels wide.", "Start with two compact blue lines in front of goal. Reds circulate across the block. On the pass wide, the near midfielder presses and the back line shifts across together.", "After a regain, find a forward pass before the reds recover."]
+      : ["Vertical attacking half", 20, "Release a runner beyond the back line.", "Start at halfway. Play to the wide teammate, then time the central run to attack the box.", "Allow a defender to track the run from midfield."],
     ["Attacking corner", 10, "Create first contact at the near post.", "Deliver from the right. Delay the two box runs until the kicker starts the approach.", "Repeat from the other side with mirrored roles."],
     ["Four-station Rondo", 15, "Give each group repeated opportunities to receive under pressure.", "Create four stations, then rotate defenders within each group.", "Rotate the groups after two minutes and keep the same area."],
   ] as const;
-  pkg.document.session.name = "Break the press, attack the space";
+  pkg.document.session.name = defensiveHalf ? "Defend the middle, press wide" : "Break the press, attack the space";
   pkg.document.session.team = "First Team";
   pkg.document.session.type = "tactical";
-  pkg.document.session.objectives = ["Find the spare player under pressure and play forward early."];
-  pkg.document.session.focus = ["Support angles", "First touch", "Transition"];
+  pkg.document.session.objectives = [defensiveHalf ? "Keep the middle closed as the block shifts to press wide." : "Find the spare player under pressure and play forward early."];
+  pkg.document.session.focus = defensiveHalf ? ["Compactness", "Pressure and cover", "Transition"] : ["Support angles", "First touch", "Transition"];
   pkg.document.session.activities = examples.map(([name, durationMinutes, point, instruction, progression], index) => {
     const diagram = scenes[index];
     return { id: diagram.id, name, role: index === 0 ? "warm-up" : "exercise", durationMinutes,

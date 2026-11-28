@@ -211,7 +211,11 @@ test("real Designer and Viewer present the five measured diagrams with one toolb
   expect(defensive.frameWidth).toBeCloseTo(68, 1);
   expect(defensive.rotation).toBe(270);
   expect(defensive.seconds).toBe(1.5);
-  await capture(page, "viewer-defensive-half", info.project.name);
+  const crop = work.getByText(/Current frame: [1-9]\d* markers.*outside view\./);
+  await expect(crop).toBeVisible();
+  await work.getByRole("button", { name:"Show all", exact:true }).click();
+  await expect(crop).toHaveCount(0);
+  await expect(work.locator(".scene-diagram")).toHaveAttribute("data-clipped", "0");
   await (await settings(work)).getByRole("button", { name:"Fit pitch", exact:true }).click();
   await football.getByRole("button", { name:"Close view settings" }).click();
   const full = await measure(work);
@@ -235,6 +239,36 @@ test("real Designer and Viewer present the five measured diagrams with one toolb
   await expect(page.locator("#viewer-coaching-content")).toBeHidden();
   await expect(sequence).toBeVisible();
   expect(writes).toEqual([]);
+});
+
+test("saved defensive half shows the compact block, pressure and cover at the pinned moment", async ({ page }, info) => {
+  const { bundle } = diagramFirstFixture({ defensiveHalf:true });
+  const before = JSON.stringify(bundle);
+  const writes: string[] = [];
+  await page.route("**/api/organizations/*/snapshot", route => {
+    if (route.request().method() === "GET") return route.fulfill({ json:{ version:1, bundle } });
+    writes.push(route.request().method());
+    return route.abort();
+  });
+  await page.goto(viewerUrl + "&activity=defensive-half");
+  const work = page.getByRole("region", { name:"Tactical workspace" });
+  await expect(work.getByRole("heading", { name:"Defending in a compact block" })).toBeVisible();
+  const board = work.locator(".scene-diagram");
+  const frame = await measure(work);
+  expect(frame).toMatchObject({ rotation:270, frameLength:54.5, frameWidth:68, clipping:0, revision:3, seconds:1.5 });
+  expect(frame.marker).toBeGreaterThanOrEqual(22);
+  const keeper = board.locator('[data-entity-id="p-0"]');
+  await expect(keeper).toHaveAttribute("data-world-x", "7");
+  await expect(board.locator('[data-entity-id^="p-"]')).toHaveCount(12);
+  await expect(board.locator('[data-annotation-id="action-1"]')).toBeVisible();
+  const box = (await board.boundingBox())!;
+  const goal = await keeper.boundingBox();
+  expect(goal!.y).toBeGreaterThan(box.y + box.height / 2);
+  await expect(page.getByText(/near midfielder presses/)).toBeVisible();
+  await capture(page, "viewer-defensive-half", info.project.name);
+  if (directory) await writeFile(join(directory, info.project.name + "-defensive-half-measurements.json"), JSON.stringify(frame, null, 2));
+  expect(writes).toEqual([]);
+  expect(JSON.stringify(bundle)).toBe(before);
 });
 
 test("authored vertical stations keep saved positions and scale when shown or inspected", async ({ page }, info) => {
