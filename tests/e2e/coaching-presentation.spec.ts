@@ -1,3 +1,4 @@
+import { closeViewSettings, openViewSettings } from "../fixtures/diagram-view-controls";
 import { test, expect, type Page } from "@playwright/test";
 import { coachingPresentationBundle } from "../fixtures/coaching-presentation";
 import { preparePrintPage, openPrintPlan } from "../fixtures/print-browser";
@@ -101,15 +102,23 @@ test("three fit targets preserve the same saved moment and keep long annotations
 test("expanded local preview framing stays coordinated with the parent and preserves the complete package",async({page,context})=>{
   await preparePrintPage(page,context);const id=await openPrintPlan(page,printExample());
   const before=await page.evaluate(id=>window.companionTest.browserCompanionRepository().read(id),id);
-  await page.getByRole('group',{name:'Fit diagram',exact:true}).getByRole('button',{name:'Fit all content',exact:true}).click();
+  const workspace=page.getByRole('region',{name:'Activity tactical diagrams',exact:true});
+  const mainSettings=await openViewSettings(workspace);
+  await mainSettings.getByRole('button',{name:'Fit all content',exact:true}).click();
+  await closeViewSettings(mainSettings);
   await page.getByRole('button',{name:'Expand diagram',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Expanded activity diagram'});
-  await dialog.getByRole('button',{name:'Fit exercise',exact:true}).click();
+  const expandedSettings=await openViewSettings(dialog);
+  await expandedSettings.getByRole('button',{name:'Fit exercise',exact:true}).click();
+  await closeViewSettings(expandedSettings);
   await expect(dialog.locator('.scene-diagram')).toHaveAttribute('data-frame-length','12');
   await dialog.getByRole('combobox',{name:'Scene stage',exact:true}).selectOption('stage-2');
   await expect(dialog.locator('.scene-diagram')).toHaveAttribute('data-time','6');
-  await dialog.getByRole('button',{name:'Fit all content',exact:true}).click();await expect(dialog.locator('.scene-diagram')).toHaveAttribute('data-time','6');
-  await dialog.getByRole('button',{name:'Fit exercise',exact:true}).click();await expect(dialog.locator('.scene-diagram')).toHaveAttribute('data-time','6');
+  await openViewSettings(dialog);
+  await expandedSettings.getByRole('button',{name:'Fit all content',exact:true}).click();await expect(dialog.locator('.scene-diagram')).toHaveAttribute('data-time','6');
+  await expandedSettings.getByRole('button',{name:'Fit exercise',exact:true}).click();await expect(dialog.locator('.scene-diagram')).toHaveAttribute('data-time','6');
+  await closeViewSettings(expandedSettings);
   await dialog.getByRole('button',{name:'Close diagram · Esc',exact:true}).click();
-  await expect(page.getByRole('group',{name:'Fit diagram',exact:true}).getByRole('button',{name:'Fit exercise',exact:true})).toHaveAttribute('aria-pressed','true');
+  await openViewSettings(workspace);
+  await expect(mainSettings.getByRole('button',{name:'Fit exercise',exact:true})).toHaveAttribute('aria-pressed','true');
   expect(await page.evaluate(id=>window.companionTest.browserCompanionRepository().read(id),id)).toEqual(before);
 });

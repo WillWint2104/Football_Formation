@@ -1,3 +1,4 @@
+import { closeViewSettings, openViewSettings } from "../fixtures/diagram-view-controls";
 import { test, expect, type Page, type TestInfo } from "@playwright/test";
 import { openDesignerCoachingEditor, openDesignerDisclosure, openDesignerSessionTools } from "../fixtures/designer-controls";
 import { assertDialogTabCycle } from "../fixtures/dialog-focus";
@@ -38,7 +39,7 @@ test("opening the source browser keeps attached-preview labels until a candidate
   const source = await seed(page); await openPlan(page, source.documentId);
   await openDesignerDisclosure(page, "Manage diagrams");
   await panel(page).getByRole("button", { name: "Add / replace diagram", exact: true }).click();
-  await expect(panel(page).locator(".diagram-canvas-toolbar strong")).toHaveText("Attached diagram 1");
+  await expect(panel(page).locator(".diagram-first-pin")).toHaveText("Diagram 1");
   await expect(diagram(page).locator("svg>title")).toHaveText("Attached diagram: 5v2 Rondo");
   await panel(page).getByRole("button", { name: "Expand diagram", exact: true }).click();
   const expanded = page.getByRole("dialog", { name: "Expanded activity diagram", exact: true });
@@ -46,7 +47,7 @@ test("opening the source browser keeps attached-preview labels until a candidate
   await page.getByLabel("Local scene package", { exact: true }).selectOption(source.documentId);
   await page.getByLabel("Scene revision", { exact: true }).selectOption("1");
   await page.getByLabel("Representative seconds", { exact: true }).fill("4");
-  await expect(panel(page).locator(".diagram-canvas-toolbar strong")).toHaveText("Source preview · not yet attached");
+  await expect(panel(page).locator(".diagram-first-candidate")).toHaveText("Source preview · not yet attached");
   await expect(diagram(page)).toHaveAttribute("data-revision", "2");
 });
 
@@ -118,7 +119,7 @@ test("open complete plan, preview exact geometry, manage multiple pins and expor
   await capture(page, info, "scene-browser");
   await panel(page).getByRole("button", { name: "Attach as diagram 2", exact: true }).click(); await expect(workspace(page)).toContainText("owner v2");
   await panel(page).getByRole("button", { name: "Return to attached diagrams", exact: true }).click();
-  await panel(page).getByRole("button", { name: /Diagram 2 .*example-rondo/ }).click(); await expect(diagram(page)).toHaveAttribute("data-time", "4");
+  await panel(page).getByRole("combobox", { name: "Attached diagram", exact: true }).selectOption({ label: "Diagram 2 · example-rondo · r2 · 4 s" }); await expect(diagram(page)).toHaveAttribute("data-time", "4");
   await capture(page, info, "multiple-diagrams");
   await browse(page, source.documentId, "0", "1"); await panel(page).getByRole("button", { name: "Replace diagram 2 with preview", exact: true }).click(); await expect(workspace(page)).toContainText("owner v3");
   await panel(page).getByRole("button", { name: "Return to attached diagrams", exact: true }).click();
@@ -132,7 +133,9 @@ test("open complete plan, preview exact geometry, manage multiple pins and expor
 test("activity switching and refresh retain stable attachment identities and full-pitch geometry", async ({ page }, info) => {
   const source = await seed(page), id = await openPlan(page, source.documentId);
   await page.getByRole("navigation", { name: "Session activities", exact: true }).getByRole("button", { name: /11v11 Team Shape/ }).click();
-  await page.getByRole("group", { name: "Fit diagram", exact: true }).getByRole("button", { name: "Fit pitch", exact: true }).click();
+  const settings = await openViewSettings(panel(page));
+  await settings.getByRole("button", { name: "Fit pitch", exact: true }).click();
+  await closeViewSettings(settings);
   await expect(diagram(page)).toHaveAttribute("data-scene-id", "example-11v11"); await expect(diagram(page)).toHaveAttribute("data-clipped", "0");
   expect(await diagram(page).locator("g[data-entity-id]").count()).toBe(25);
   await expect(diagram(page).locator('svg>desc')).toContainText("105 by 68");
@@ -231,7 +234,8 @@ test("interrupted put rolls back the complete package and keeps the previous act
   await page.evaluate(() => { const original = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (...args) { IDBObjectStore.prototype.put = original; const req = original.apply(this, args); req.addEventListener("success", () => this.transaction.abort(), { once: true }); return req; }; });
   await panel(page).getByRole("button", { name: "Attach as diagram 2", exact: true }).click(); await expect(workspace(page).getByRole("alert")).toContainText("interrupted");
   expect(await stored(page, id)).toEqual(before); await panel(page).getByRole("button", { name: "Return to attached diagrams", exact: true }).click();
-  await expect(panel(page).getByRole("navigation", { name: "Attached diagrams" }).getByRole("button")).toHaveCount(1);
+  await expect(panel(page).locator(".diagram-first-pin")).toHaveText("Diagram 1");
+  await expect(panel(page).getByRole("combobox", { name: "Attached diagram", exact: true })).toHaveCount(0);
 });
 
 test("text changed during IDB commit preserves both versions and never applies pins over the newer text", async ({ page }) => {
@@ -248,7 +252,8 @@ test("text changed during IDB commit preserves both versions and never applies p
   const read = await stored(page, id); expect(read.ok && read.value.status === "ready" && read.value.snapshot.package.document.session.activities[0].diagrams.length).toBe(2);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem(window.companionTest.DESIGNER_DRAFT_KEY)!).document.session.name)).toBe("Concurrent text during commit");
   await panel(page).getByRole("button", { name: "Return to attached diagrams", exact: true }).click();
-  await expect(panel(page).getByRole("navigation", { name: "Attached diagrams" }).getByRole("button")).toHaveCount(1);
+  await expect(panel(page).locator(".diagram-first-pin")).toHaveText("Diagram 1");
+  await expect(panel(page).getByRole("combobox", { name: "Attached diagram", exact: true })).toHaveCount(0);
 });
 
 test("unfinished text stays editable and previewable while complete saving remains strict", async ({ page }) => {
