@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ClipboardList, FolderOpen, Layers, Plus } from "lucide-react";
+import { ChevronDown, ClipboardList, FolderOpen, Layers, Maximize, Plus } from "lucide-react";
 import type { SessionActivity } from "@/lib/domain/session";
 import { CoachingDiagramPreview } from "@/components/tactical/CoachingDiagramPreview";
 import { previewAttachment, type DiagramPin } from "@/lib/designer/attachments";
@@ -117,15 +117,14 @@ export function ActivityDiagrams({ activity, controller: c, authoring, selection
     await c.save({ activityId: activity.id, index: replace ? index : null, pin: candidate });
     // Keep candidate preview visible until the coach deliberately returns to attached diagrams.
   }
-  return <section className="activity-diagrams" aria-label="Activity tactical diagrams" data-written={written || undefined}>
-    <header><h3>{written ? "Written practice" : pins.length === 1 ? "Diagram" : "Tactical diagrams"}</h3><div className="diagram-authoring-controls">
+  const authoringCommands = <div className="diagram-authoring-controls">
       <details ref={management} className="designer-workspace-disclosure" onKeyDown={event => {
         if (event.key !== "Escape" || !event.currentTarget.open) return;
         event.stopPropagation();
         event.currentTarget.open = false;
         event.currentTarget.querySelector("summary")?.focus();
       }}>
-        <summary><Layers size={15} aria-hidden="true" />Manage diagrams<ChevronDown size={14} aria-hidden="true" /></summary>
+        <summary aria-label="Manage diagrams" title="Manage diagrams"><Layers size={15} aria-hidden="true" /><span className="diagram-first-manage-label">Manage diagrams</span><ChevronDown size={14} aria-hidden="true" /></summary>
         <div className="designer-workspace-menu">
           {authoring && <button type="button" disabled={disabled || authoring.busy || !!authoring.recover || pins.length >= 20} onClick={() => void authoring.start(activity.id, null)}>Create Diagram</button>}
           <button type="button" disabled={choosing} aria-expanded={choosing} onClick={browseScenes}>Add / replace diagram</button>
@@ -135,10 +134,21 @@ export function ActivityDiagrams({ activity, controller: c, authoring, selection
       </details>
       {authoring && <button type="button" disabled={disabled || authoring.busy || !!authoring.recover || !pin || !c.active || !resolved || choosing} onClick={() => void authoring.start(activity.id, index)}>Edit Diagram</button>}
       {choosing && <button type="button" onClick={closeScenes}>Close scene browser</button>}
-    </div></header>
-    {!!pins.length && <nav className="diagram-tabs" aria-label="Attached diagrams">{pins.map((p, i) => <button type="button" key={i} aria-pressed={!choosing && index === i} onClick={() => { setSelected(i); selectionMemory?.set(memoryKey, i); onSelectionChange?.(); setChoosing(false); }}>Diagram {i + 1}<small className="diagram-pin-accessible">{p.scene.id || "Missing ID"} · r{p.scene.revision} · {p.representativeSeconds} s</small></button>)}</nav>}
-    {!written && <div className="diagram-canvas-toolbar"><strong className={showingCandidate ? "diagram-candidate-label" : "sr-only"}>{showingCandidate ? "Source preview · not yet attached" : pin ? `Attached diagram ${index + 1}` : "No diagram attached"}</strong><button type="button" disabled={!resolved} onClick={() => setExpanded(true)}>Expand diagram</button></div>}
-    <div className="activity-diagram-canvas">{resolved ? <CoachingDiagramPreview workspaceTurf scene={resolved.scene} screenMode="standard" title={`${showingCandidate ? "Source preview" : "Attached diagram"}: ${activity.content.title}`} fit={fit} onFitChange={setFit} area={showingCandidate ? undefined : activity.content.area} seconds={resolved.representativeSeconds} />
+    </div>;
+  const selectPin = (i:number) => { setSelected(i); selectionMemory?.set(memoryKey, i); onSelectionChange?.(); setChoosing(false); };
+  return <section className="activity-diagrams" aria-label="Activity tactical diagrams" data-written={written || undefined} data-diagram-first={!!resolved || undefined}>
+    {!resolved && <header><h3>{written ? "Written practice" : "Tactical diagrams"}</h3>{authoringCommands}</header>}
+    {!resolved && !!pins.length && <nav className="diagram-tabs" aria-label="Attached diagrams">{pins.map((p, i) => <button type="button" key={i} aria-pressed={!choosing && index === i} onClick={() => selectPin(i)}>Diagram {i + 1}<small className="diagram-pin-accessible">{p.scene.id || "Missing ID"} · r{p.scene.revision} · {p.representativeSeconds} s</small></button>)}</nav>}
+    <div className="activity-diagram-canvas">{resolved ? <CoachingDiagramPreview workspaceTurf scene={resolved.scene} screenMode="standard" title={`${showingCandidate ? "Source preview" : "Attached diagram"}: ${activity.content.title}`} fit={fit} onFitChange={setFit} area={showingCandidate ? undefined : activity.content.area} seconds={resolved.representativeSeconds}
+      designer={{ activityId:activity.id, equipment:activity.content.equipment, commands:<>
+        {showingCandidate ? <strong className="diagram-first-candidate">Source preview · not yet attached</strong> : pins.length > 1
+          ? <select aria-label="Attached diagram" value={index} onChange={event => selectPin(Number(event.target.value))}>
+            {pins.map((attachment, i) => <option key={i} value={i}>Diagram {i + 1} · {attachment.scene.id} · r{attachment.scene.revision} · {attachment.representativeSeconds} s</option>)}
+          </select>
+          : <strong className="diagram-first-pin">Diagram {index + 1}</strong>}
+        {authoringCommands}
+        <button type="button" className="diagram-first-expand" aria-label="Expand diagram" title="Expand diagram" onClick={() => setExpanded(true)}><Maximize size={16} aria-hidden="true" /></button>
+      </> }} />
       : written ? <article className="recovery-written">
         <header className="recovery-written-heading"><span className="recovery-written-icon"><ClipboardList size={22} aria-hidden="true" /></span><div><h4>{activity.content.title || "Untitled activity"}</h4><p>No diagram attached</p></div></header>
         <ActivityCoachingBrief content={activity.content} objectives={objectives} written />
@@ -154,6 +164,6 @@ export function ActivityDiagrams({ activity, controller: c, authoring, selection
       <div className="diagram-attachment-actions"><button type="button" disabled={disabled || !validChoice || pins.length >= 20} onClick={() => void attach(false)}>Attach as diagram {pins.length + 1}</button>{!!pins.length && <button type="button" disabled={disabled || !validChoice} onClick={() => void attach(true)}>Replace diagram {index + 1} with preview</button>}<button type="button" onClick={closeScenes}>Return to attached diagrams</button></div>
     </section>}
 
-    {expanded && resolved && <dialog ref={dialog} className="activity-diagram-expanded" aria-label="Expanded activity diagram" onClose={() => setExpanded(false)} onKeyDown={(event) => { if (event.key === "Tab") { const controls = [...(dialog.current?.querySelectorAll<HTMLElement>("button, select, input, summary, details[open] [tabindex=\"0\"]") ?? [])].filter(el => el.getClientRects().length); const first = controls[0], last = controls.at(-1); if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); } } }}><header><div><h3>{activity.content.title}</h3><p>{showingCandidate ? "Source preview · not attached · " : ""}{resolved.scene.id} · r{resolved.scene.revision} · {resolved.representativeSeconds} s</p></div><button type="button" autoFocus onClick={() => dialog.current?.close()}>Close diagram · Esc</button></header><div className="expanded-diagram-layout"><div className="expanded-diagram-canvas"><CoachingDiagramPreview workspaceTurf scene={resolved.scene} screenMode="expanded" title={activity.content.title} fit={fit} onFitChange={setFit} area={showingCandidate ? undefined : activity.content.area} seconds={resolved.representativeSeconds} /></div><details className="expanded-coaching-guidance"><summary>Coaching guidance</summary><div tabIndex={0}><h4>Organisation &amp; Delivery</h4>{activity.content.instructions.length ? <ol>{activity.content.instructions.map((text, i) => <li key={i}>{text}</li>)}</ol> : <p>No instructions specified.</p>}<h4>Coaching points</h4>{activity.content.coachingPoints.length ? <ul>{activity.content.coachingPoints.map((text, i) => <li key={i}>{text}</li>)}</ul> : <p>No coaching points specified.</p>}<h4>Progressions &amp; Variations</h4><ul>{[...activity.content.progressions, ...activity.content.variations].map((text,i)=><li key={i}>{text}</li>)}</ul></div></details></div><p>Namespace: {resolved.namespace} · View only · scene coordinates unchanged</p></dialog>}
+    {expanded && resolved && <dialog ref={dialog} className="activity-diagram-expanded" aria-label="Expanded activity diagram" onClose={() => setExpanded(false)} onKeyDown={(event) => { if (event.key === "Tab") { const controls = [...(dialog.current?.querySelectorAll<HTMLElement>("button, select, input, summary, details[open] [tabindex=\"0\"]") ?? [])].filter(el => el.getClientRects().length); const first = controls[0], last = controls.at(-1); if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); } } }}><header><div><h3>{activity.content.title}</h3><p>{showingCandidate ? "Source preview · not attached · " : ""}{resolved.scene.id} · r{resolved.scene.revision} · {resolved.representativeSeconds} s</p></div><button type="button" autoFocus onClick={() => dialog.current?.close()}>Close diagram · Esc</button></header><div className="expanded-diagram-layout"><div className="expanded-diagram-canvas"><CoachingDiagramPreview workspaceTurf scene={resolved.scene} screenMode="expanded" title={activity.content.title} fit={fit} onFitChange={setFit} area={showingCandidate ? undefined : activity.content.area} seconds={resolved.representativeSeconds} designer={{ activityId:activity.id, equipment:activity.content.equipment }} /></div><details className="expanded-coaching-guidance"><summary>Coaching guidance</summary><div tabIndex={0}><h4>Organisation &amp; Delivery</h4>{activity.content.instructions.length ? <ol>{activity.content.instructions.map((text, i) => <li key={i}>{text}</li>)}</ol> : <p>No instructions specified.</p>}<h4>Coaching points</h4>{activity.content.coachingPoints.length ? <ul>{activity.content.coachingPoints.map((text, i) => <li key={i}>{text}</li>)}</ul> : <p>No coaching points specified.</p>}<h4>Progressions &amp; Variations</h4><ul>{[...activity.content.progressions, ...activity.content.variations].map((text,i)=><li key={i}>{text}</li>)}</ul></div></details></div></dialog>}
   </section>;
 }

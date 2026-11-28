@@ -16,6 +16,7 @@
 .ground-layout-designation select { max-width:172px; }
 .p6c-grid-board,
 .p6c-practice-surface,
+.diagram-first-frame .recovery-turf .scene-diagram,
 .recovery-turf {
   --ground-light: #6c8845;
   --ground-dark: #6a8644;
