@@ -238,6 +238,9 @@ export const sceneCollectionSchema = z.preprocess((input, ctx) => {
   try {
     if (input.length > PATH_LIMITS.scenesPerSnapshot || input.reduce((sum, scene) => sum + preflightScene(scene), 0) > PATH_LIMITS.snapshotWork)
       throw new RangeError("Tactical snapshot exceeds aggregate path limits.");
+    const encoded = JSON.stringify(input);
+    if (encoded.length > PATH_LIMITS.snapshotBytes || new TextEncoder().encode(encoded).byteLength > PATH_LIMITS.snapshotBytes)
+      throw new RangeError("Tactical snapshot exceeds its encoded scene byte limit.");
   } catch (error) {
     ctx.addIssue({ code: "custom", message: error instanceof Error ? error.message : "Invalid tactical snapshot" });
     return z.NEVER;

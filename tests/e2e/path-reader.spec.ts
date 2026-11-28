@@ -56,6 +56,17 @@ async function mockSnapshot(page: Page, complex = false) {
 }
 const path = "[data-path-id=decision-pass]";
 
+test("Saved Session Viewer explains an unsupported saved scene version without showing a substitute", async ({ page }) => {
+  const f = await mockSnapshot(page);
+  await page.route("**/api/organizations/*/snapshot", route => route.request().method() === "GET"
+    ? route.fulfill({ status: 422, json: {} }) : route.fallback());
+  await page.goto(f.url);
+  await expect(page.getByRole("heading", { name: "Saved session unavailable" })).toBeVisible();
+  await expect(page.getByText(/uses an unsupported tactical scene version/)).toBeVisible();
+  await expect(page.locator(".scene-diagram")).toHaveCount(0);
+  expect(f.writes()).toBe(0);
+});
+
 test("exact saved scene renders across viewer, existing editor and four station plans", async ({ page }, info) => {
   const f = await mockSnapshot(page);
   await page.goto(f.url);

@@ -119,6 +119,14 @@ function record(value: unknown): Record<string, unknown> {
 /** Bound walks and geometry before Zod clones the arrays. */
 export function preflightScene(input: unknown): number {
   const scene = record(input), stages = rawArray(scene.stages);
+  if (scene.schemaVersion === "1.0") {
+    for (const stage of stages) for (const track of rawArray(record(stage).tracks)) {
+      const raw = record(track);
+      if (raw.kind === "annotation" && record(raw.annotation).kind === "path")
+        throw new RangeError("Tactical paths require schemaVersion 1.1");
+    }
+    return 0;
+  }
   if (scene.schemaVersion !== "1.1") return 0;
   if (stages.length > RENDER_LIMITS.stages || rawArray(scene.entities).length > RENDER_LIMITS.entities)
     throw new RangeError("Scene exceeds entity or stage budget.");

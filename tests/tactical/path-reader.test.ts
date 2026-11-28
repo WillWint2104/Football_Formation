@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { PDFDocument } from "pdf-lib";
 import { containsReadOnlyScenes, tacticalSceneSchema } from "../../lib/domain/tactical-scene";
 import { domainBundleSchema } from "../../lib/domain/validation";
-import { pathSchema } from "../../lib/domain/tactical-path";
+import { PATH_LIMITS, pathSchema } from "../../lib/domain/tactical-path";
 import { drawScene, serializeDrawing, type SvgNode } from "../../lib/tactical/drawing";
 import { pathBounds } from "../../lib/tactical/path-geometry";
 import { contentBounds, worldToScreen } from "../../lib/tactical/viewport";
@@ -37,6 +37,10 @@ test("strict mixed readers preserve complete histories and refuse incompatible o
   assert.throws(() => resolveSource(f.bundle, { kind: "scene", ref: { id: f.scene.id, revision: 30 }, seconds: 1 }), /Pinned scene/);
   assert.throws(() => resolveSource(f.bundle, { kind: "scene", ref: { id: f.scene.id, revision: f.scene.revision }, seconds: 6.1 }), /duration/);
   assert.throws(() => tacticalSceneSchema.parse({ ...f.scene, schemaVersion: "1.0" }), /require schemaVersion 1.1/);
+  const disguised = structuredClone(f.scene);
+  const lastTrack = disguised.stages[0].tracks.at(-1)!;
+  if (lastTrack.kind === "annotation" && lastTrack.annotation.kind === "path") lastTrack.annotation.nodes = [];
+  assert.throws(() => tacticalSceneSchema.parse({ ...disguised, schemaVersion: "1.0" }), /require schemaVersion 1.1/);
   const future = structuredClone(raw);
   Object.assign(future.bundle.scenes.at(-1)!, { schemaVersion: "1.2" });
   assert.throws(() => decodeSavedSnapshot(future, f.bundle.organizationId), /unsupported TacticalScene/);
@@ -49,6 +53,17 @@ test("strict mixed readers preserve complete histories and refuse incompatible o
   const path = overloaded.stages[0].tracks.at(-1)!;
   overloaded.stages[0].tracks = Array.from({ length: 150 }, (_, index) => ({ ...path, id: "oversized-" + index }));
   assert.throws(() => tacticalSceneSchema.parse(overloaded), /aggregate path budget/);
+});
+
+test("mixed snapshots check encoded UTF-8 size before deep scene validation", () => {
+  const f = pathReaderFixture();
+  const extra = "é".repeat(PATH_LIMITS.snapshotBytes / 2);
+  const oversized = { ...f.scene, extra };
+  const bundle = { ...f.bundle, scenes: [...f.bundle.scenes, oversized] };
+  const parsed = domainBundleSchema.safeParse(bundle);
+  assert.equal(parsed.success, false);
+  if (!parsed.success) assert.match(parsed.error.message, /encoded scene byte limit/);
+  assert.throws(() => decodeSavedSnapshot({ version: 4, bundle }, bundle.organizationId), /Invalid saved organization/);
 });
 
 test("body styling keeps shared ink and framing invariant under reveal and applies to compact projection only", () => {
