@@ -27,8 +27,8 @@ test("exact grid attachment supports station inspection and independent dimensio
   await settings.locator(".p6d-display summary").click();
   await settings.getByRole("button",{name:"Coaching Overview",exact:true}).click();
   await closeViewSettings(settings);
-  await expect(workspace.locator(".p6d-overview-panel")).toHaveCount(4);
-  const picker=workspace.getByRole("combobox",{name:"Inspect station"});
+  await expect(workspace.locator(".p6d-overview-panel .p6c-grid-board[data-ready=true]")).toHaveCount(4);
+  const picker=page.getByRole("complementary",{name:"Coaching information"}).getByRole("combobox",{name:"Inspect station"});
   await workspace.getByRole("button",{name:"Inspect Station C",exact:true}).press("Enter");
   await expect(picker).toHaveValue("planning-3");
   await expect(picker).toBeFocused();
@@ -118,8 +118,8 @@ test("four-station framing uses a readable surface and reports actual boundaries
     return [...node.querySelectorAll('[data-station-drawing]')].filter(part=>{
       const box=part.getBoundingClientRect();
       return box.left<outer.left-1||box.top<outer.top-1||box.right>outer.right+1||box.bottom>outer.bottom+1;
-    }).length;
+    }).map(part=>({ id:part.getAttribute("data-station-drawing"), part:part.getBoundingClientRect().toJSON(), outer:outer.toJSON() }));
   });
-  expect(cropped).toBe(0);
+  expect(cropped).toEqual([]);
   expect(fixture.writes()).toBe(0);expect(JSON.stringify(fixture.bundle)).toBe(fixture.original);
 });

@@ -25,8 +25,15 @@ type PlanSettings = {
   dimensions: Dimensions;
 };
 const meter = (n: number) => Number(n.toFixed(2)).toString();
-const dimensions = (region: Bounds) => meter(gridWidth(region)) + " × " + meter(gridDepth(region)) + " m";
-const stationType = { source:"Saved setup", repeat:"Illustrative copy", authored:"Authored area" };
+export const groundDimensions = (region: Bounds) => meter(gridWidth(region)) + " × " + meter(gridDepth(region)) + " m";
+export const stationType = { source:"Saved setup", repeat:"Illustrative copy", authored:"Authored area" };
+
+export type GroundPlanView = {
+  plan: GridPlan;
+  overview: boolean;
+  focused?: { station: GridStation; label: string };
+  picker?: ReactNode;
+};
 
 type SourceProps = {
   scene: TacticalScene;
@@ -41,13 +48,14 @@ type PlannerProps = SourceProps & {
   identity: string;
   equipment: readonly InventoryItem[];
   visibility?: { equipment: boolean; labels: boolean };
-  children: (controls?: ReactNode, overlay?: ReactNode, caption?: string, aspect?: number, stationPicker?: ReactNode) => ReactNode;
+  recommendArrangement?: boolean;
+  children: (controls?: ReactNode, overlay?: ReactNode, caption?: string, view?: GroundPlanView) => ReactNode;
 };
 
 export function TrainingGridPlanner(props: PlannerProps) {
-  const { active, identity, scene, seconds, stage, savedSeconds, area, equipment, visibility, children } = props;
+  const { active, identity, scene, seconds, stage, savedSeconds, area, equipment, visibility, recommendArrangement, children } = props;
   const defaults: PlanSettings = {
-    identity, open:false, count:1, spacing:3, arrangement:"row", focused:"", details:{},
+    identity, open:false, count:1, spacing:3, arrangement:recommendArrangement ? "auto" : "row", focused:"", details:{},
     presentation:"ground", dimensions:{overall:true,spacing:true,practice:false},
   };
   const [state, setState] = useState<PlanSettings>(defaults);
@@ -72,11 +80,11 @@ export function TrainingGridPlanner(props: PlannerProps) {
     change({ focused:id });
     requestAnimationFrame(() => stationPicker.current?.focus());
   }
-  const picker = plan && plan.stations.length > 1 && <select ref={stationPicker} aria-label="Inspect station" value={selected?.id ?? ""}
+  const picker = plan && plan.stations.length > 1 ? <select ref={stationPicker} aria-label="Inspect station" value={selected?.id ?? ""}
     onChange={e=>change({focused:e.target.value})}>
     <option value="">All {plan.authored ? "areas" : "stations"}</option>
     {plan.stations.map(station=><option key={station.id} value={station.id}>{displayLabel(station)}</option>)}
-  </select>;
+  </select> : undefined;
   const controls = <>
     <div className="p6a-choices" role="group" aria-label="Training grid view">
       <button type="button" aria-pressed={!open} onClick={()=>change({open:false})}>SVG diagram</button>
@@ -90,6 +98,7 @@ export function TrainingGridPlanner(props: PlannerProps) {
         {settings.count>1 && <>
           <label><span className="sr-only">Station arrangement</span><select aria-label="Station arrangement" value={settings.arrangement}
             onChange={e=>change({arrangement:e.target.value as GridArrangement,focused:""})}>
+            {recommendArrangement && <option value="auto">Recommended arrangement</option>}
             <option value="row">Side by side</option><option value="grid">Grid layout</option>
           </select></label>
           <label>Clear gap <input aria-label="Clear spacing in metres" type="number" min={0} max={20} step={.5} value={settings.spacing}
@@ -142,13 +151,13 @@ export function TrainingGridPlanner(props: PlannerProps) {
   </>;
   if (!plan || !pose) return children(controls);
   const caption = plan.authored
-    ? (selected ? "Authored area inspection" : plan.stations.length+" authored areas") + " · " + dimensions(plan.extent) + " ground extent"
-    : (selected ? "Station inspection · " : "") + dimensions(plan.extent) + " ground footprint" +
+    ? (selected ? "Authored area inspection" : plan.stations.length+" authored areas") + " · " + groundDimensions(plan.extent) + " ground extent"
+    : (selected ? "Station inspection · " : "") + groundDimensions(plan.extent) + " ground footprint" +
       (plan.clearance===null ? "" : " · "+meter(plan.clearance)+" m clear gap");
   const showingOverview = settings.presentation==="overview" && !selected && !plan.authored && plan.stations.length>1;
   const drawing = showingOverview
-    ? <div className="p6d-overview" data-station-overview data-footprint={dimensions(plan.extent)}>
-        <p>Physical footprint {dimensions(plan.extent)} · {meter(plan.clearance??0)} m clear gaps · Panels fitted independently</p>
+    ? <div className="p6d-overview" data-station-overview data-footprint={groundDimensions(plan.extent)}>
+        <p>Physical footprint {groundDimensions(plan.extent)} · {meter(plan.clearance??0)} m clear gaps · Panels fitted independently</p>
         <div className="p6d-overview-panels">
           {plan.stations.map(station=><section key={station.id} className="p6d-overview-panel">
             <header><strong>{displayLabel(station)}</strong><span>{stationType[station.kind]}</span></header>
@@ -161,8 +170,11 @@ export function TrainingGridPlanner(props: PlannerProps) {
     : <GridPlanBoard scene={scene} stage={stage} seconds={seconds} savedSeconds={savedSeconds}
         plan={plan} selected={selected} displayLabel={displayLabel} details={settings.details}
         focus={inspectStation} dimensions={settings.dimensions} visibility={visibility}/>;
-  const bounds = selected?.extent ?? plan.extent;
-  return children(controls, drawing, caption, showingOverview ? undefined : gridWidth(bounds) / gridDepth(bounds), visibility && selected ? picker : undefined);
+  return children(controls, drawing, caption, {
+    plan, overview: showingOverview,
+    focused: selected && { station: selected, label: displayLabel(selected) },
+    picker: visibility ? picker : undefined,
+  });
 }
 
 function GridPlanBoard({ scene, stage, seconds, savedSeconds, plan, selected, displayLabel, details, focus, dimensions:visibleDimensions, visibility, panel=false }: SourceProps & {
@@ -197,9 +209,10 @@ function GridPlanBoard({ scene, stage, seconds, savedSeconds, plan, selected, di
       const customArea=boundsAsArea(fitBounds);
       return drawScene(scene,{...size,fit:"custom",customArea,padding:pad,seconds,poseStageId:stage||undefined,
         surface:"transparent",areaLabels:!plan.authored,markings:"none",rotation:0,paths:"stage",labels:true,paint:"coaching-light",
-        screen:{id,mode:"expanded",sizingSeconds:savedSeconds,viewer:true}});
+        screen:{id,mode:"expanded",sizingSeconds:savedSeconds,viewer:true,
+          labelArea:isOverview && !plan.authored ? boundsAsArea(plan.source) : undefined}});
     } catch { return undefined; }
-  },[size,scene,stage,seconds,savedSeconds,fitBounds,id,plan.authored]);
+  },[size,scene,stage,seconds,savedSeconds,fitBounds,id,isOverview,plan.authored,plan.source]);
   if(!drawing||!size) return <div className="p6c-grid-board" ref={el} data-ready="false" />;
   const {view}=drawing;
   const rect=(b:Bounds)=>screenRectangle({x:b.minX,y:b.minY},gridWidth(b),gridDepth(b),view);
@@ -254,7 +267,7 @@ function GridPlanBoard({ scene, stage, seconds, savedSeconds, plan, selected, di
       })}
       {visibleDimensions.spacing && gapMarks.map((mark,i)=><g key={i} className="p6c-gap" data-measurement="spacing">
         <line {...mark}/><circle cx={mark.x1} cy={mark.y1} r={2}/><circle cx={mark.x2} cy={mark.y2} r={2}/>
-        <text x={(mark.x1+mark.x2)/2+(mark.x1===mark.x2?16:0)} y={(mark.y1+mark.y2)/2+(mark.x1===mark.x2?3:-5)}>{meter(plan.clearance!)} m</text>
+        <text x={(mark.x1+mark.x2)/2+(mark.x1===mark.x2?16:0)} y={(mark.y1+mark.y2)/2-5}>{meter(plan.clearance!)} m</text>
       </g>)}
       {plan.authored ? <g clipPath={crop?`url(#${id}-inspect)`:undefined}><use href={"#"+id+"-scene"}/></g> :
         visibleStations.map(station=><use key={station.id} data-station-drawing={station.id} href={"#"+id+"-scene"}

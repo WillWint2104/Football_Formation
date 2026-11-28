@@ -18,7 +18,7 @@ type DiagramProps = {
   sizingSeconds?: number;
   autoFitContent?: boolean;
   hideEquipment?: boolean;
-  viewer?: { caption?: ReactNode; frameNote?: string; onShowAll?: () => void; overlay?: ReactNode; coachingFrame?: string };
+  viewer?: { caption?: ReactNode; frameNote?: string; onShowAll?: () => void; overlay?: ReactNode; coachingFrame?: string; contextualDetails?: boolean };
   interaction?: { down: DiagramPointer; move: DiagramPointer; up: DiagramPointer; cancel: (event: PointerEvent<HTMLDivElement>) => void;
     overlay?: (view: Projection) => ReactNode; heldView?: Projection; lostCapture?: (event: PointerEvent<HTMLDivElement>) => void };
 };
@@ -89,22 +89,32 @@ export function SceneDiagram({ scene, title, options = {}, screenMode, sizingSec
     {drawing && interaction?.overlay?.(drawing.view)}
   </Surface>;
   if (!screenMode || compact) return board;
+  const contextualDetails = viewer?.contextualDetails && !viewer.overlay;
+  const inspectList = !!screen?.details.length && <ul aria-label="Diagram labels and players" tabIndex={0}>
+    {screen.details.map(detail => <li key={detail.id}><button type="button" aria-pressed={inspected === detail.id}
+      onClick={() => setInspection(previous => previous?.source === source && previous.id === detail.id ? undefined : { source, id: detail.id })}>{detail.text}</button></li>)}
+  </ul>;
   return <div className="screen-diagram-layout">
     {board}
     <div className="screen-diagram-footer">
       {viewer?.caption}
       <div className="screen-diagram-status">
-        <span>{viewer?.coachingFrame ?? (cropMessage ? <span className="screen-diagram-crop" role="status">{viewer ? "Current frame: " : ""}{cropMessage}{!autoFitContent && !viewer && " Use Fit all content."}</span> : frameSummary)}</span>
+        <span>{viewer?.coachingFrame ?? (cropMessage ? <span className="screen-diagram-crop" role="status">{viewer ? "Current frame: " : ""}{cropMessage}{!autoFitContent && !viewer && " Use Fit all content."}</span> : !contextualDetails && frameSummary)}</span>
         {!viewer?.coachingFrame && cropMessage && viewer?.onShowAll && <button className="viewer-show-all" type="button" onClick={viewer.onShowAll}>Show all</button>}
         {!viewer?.coachingFrame && !cropMessage && viewer?.frameNote && <span className="viewer-frame-note" role="status">{viewer.frameNote}</span>}
         {fittedAll && !crop && <span>Fitted all content</span>}
       </div>
-      {!!screen?.details.length && <details className="screen-diagram-inspection" onToggle={event => { if (!event.currentTarget.open) setInspection(undefined); }}>
-        <summary aria-label="Inspect diagram labels and players">Inspect diagram{screen.deferredLabels > 0 && ` · ${screen.deferredLabels} ${screen.deferredLabels === 1 ? "label" : "labels"} in list`}{screen.playerOverlaps > 0 && ` · ${screen.playerOverlaps} overlapping players`}</summary>
-        <ul aria-label="Diagram labels and players" tabIndex={0}>
-          {screen.details.map(detail => <li key={detail.id}><button type="button" aria-pressed={inspected === detail.id}
-            onClick={() => setInspection(previous => previous?.source === source && previous.id === detail.id ? undefined : { source, id: detail.id })}>{detail.text}</button></li>)}
-        </ul>
+      {(inspectList || contextualDetails && frameSummary) && <details className="screen-diagram-inspection" data-contextual={contextualDetails || undefined}
+        onToggle={event => { if (!event.currentTarget.open) setInspection(undefined); }}>
+        <summary aria-label={inspectList ? "Inspect diagram labels and players" : undefined}>
+          {contextualDetails ? "Diagram details" : "Inspect diagram"}
+          {!!screen?.deferredLabels && ` · ${screen.deferredLabels} ${screen.deferredLabels === 1 ? "label" : "labels"} in list`}
+          {!!screen?.playerOverlaps && ` · ${screen.playerOverlaps} overlapping players`}
+        </summary>
+        {contextualDetails ? <div className="screen-diagram-detail-panel">
+          <p>{frameSummary} · r{scene.revision} · {drawing?.seconds} s</p>
+          {inspectList}
+        </div> : inspectList}
       </details>}
     </div>
   </div>;

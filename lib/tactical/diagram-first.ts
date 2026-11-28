@@ -6,6 +6,12 @@ export type PageComposition = "auto" | "wide" | "balanced" | "vertical";
 export type ViewOrientation = "auto" | "landscape" | "portrait";
 export type FootballFocus = "authored" | "attacking-half" | "defensive-half";
 
+export function measuredComposition(ratio: number): Exclude<PageComposition, "auto"> {
+  if (ratio > 1.3) return "wide";
+  if (ratio < 1 / 1.3) return "vertical";
+  return "balanced";
+}
+
 function isGoalOriented(scene: TacticalScene) {
   return scene.context?.kind === "pitch" && (scene.context.region.endsWith("-half") || scene.context.region === "set-piece");
 }
