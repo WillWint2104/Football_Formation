@@ -60,6 +60,8 @@ function SessionView({ bundle, session, booking, selection, backHref, editHref, 
   const [activityId, setActivityId] = useState(selection?.activityId ?? activities[0]?.id);
   const [diagramIndex, setDiagramIndex] = useState(selection?.diagramIndex ?? 0);
   const [fullscreen, setFullscreen] = useState(false);
+  const [showActivities, setShowActivities] = useState(true);
+  const [showCoaching, setShowCoaching] = useState(true);
   const [fullscreenError, setFullscreenError] = useState(false);
   const board = useRef<HTMLElement>(null);
   const activityStrip = useRef<HTMLDivElement>(null);
@@ -191,7 +193,7 @@ function SessionView({ bundle, session, booking, selection, backHref, editHref, 
     </button>
   </div>;
 
-  return <div className="session-viewer">
+  return <div className="session-viewer" data-activity-rail-closed={activities.length > 0 && !showActivities || undefined}>
     <header className="viewer-session-header">
       <Link className="viewer-back" href={backHref}><ArrowLeft size={16} aria-hidden="true" /> Saved Sessions</Link>
       <div className="viewer-session-title">
@@ -205,12 +207,16 @@ function SessionView({ bundle, session, booking, selection, backHref, editHref, 
         </div>
       </div>
       <div className="viewer-session-actions">
+        {activities.length > 1 && <button className="viewer-button viewer-panel-toggle" type="button" aria-expanded={showActivities}
+          onClick={() => setShowActivities(shown => !shown)}>{showActivities ? "Hide activities" : "Show activities"}</button>}
+        {activity && <button className="viewer-button viewer-panel-toggle" type="button" aria-expanded={showCoaching}
+          onClick={() => setShowCoaching(shown => !shown)}>{showCoaching ? "Hide coaching" : "Show coaching"}</button>}
         <Link className="viewer-button" href={editHref}><Pencil size={15} aria-hidden="true" />{editable ? "Edit Session" : "Open saved snapshot"}</Link>
         {current && <button className="viewer-button" type="button" disabled={scheduleBlocked}
           onClick={() => router.push(`${backHref}&copy=${crypto.randomUUID()}`)}><CalendarDays size={16} aria-hidden="true" />Schedule independent copy</button>}
       </div>
     </header>
-    {activities.length > 0 && <nav className="viewer-activity-navigation" aria-label="Activity sequence">
+    {activities.length > 0 && showActivities && <nav className="viewer-activity-navigation" aria-label="Activity sequence">
       <div className="viewer-activity-steps" ref={activityStrip}>{activities.map((item, index) => {
         const reference = item.content.diagrams[0]?.scene;
         const context = reference && bundle.scenes.find(scene => scene.id === reference.id && scene.revision === reference.revision)?.context;
@@ -242,7 +248,7 @@ function SessionView({ bundle, session, booking, selection, backHref, editHref, 
             </div></>}
         {fullscreen && activities.length > 1 && activityActions}
       </section>
-      {activity && <SessionViewerGuidance key={activity.id} activity={activity} objective={session.content.objective} focus={session.content.focus}
+      {activity && showCoaching && <SessionViewerGuidance key={activity.id} activity={activity} objective={session.content.objective} focus={session.content.focus}
         notes={scene?.stages ?? []} />}
     </div>
     {(activity || activities.length > 1) && <footer className="viewer-activity-footer">

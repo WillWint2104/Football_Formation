@@ -17,12 +17,13 @@ type DiagramProps = {
   screenMode?: DiagramSize;
   sizingSeconds?: number;
   autoFitContent?: boolean;
+  hideEquipment?: boolean;
   viewer?: { caption?: ReactNode; frameNote?: string; onShowAll?: () => void; overlay?: ReactNode; coachingFrame?: string };
   interaction?: { down: DiagramPointer; move: DiagramPointer; up: DiagramPointer; cancel: (event: PointerEvent<HTMLDivElement>) => void;
     overlay?: (view: Projection) => ReactNode; heldView?: Projection; lostCapture?: (event: PointerEvent<HTMLDivElement>) => void };
 };
 
-export function SceneDiagram({ scene, title, options = {}, screenMode, sizingSeconds, autoFitContent, viewer, interaction }: DiagramProps) {
+export function SceneDiagram({ scene, title, options = {}, screenMode, sizingSeconds, autoFitContent, hideEquipment, viewer, interaction }: DiagramProps) {
   const ref = useRef<HTMLElement>(null), [measured, setMeasured] = useState<{ width: number; height: number }>(), id = useId();
   const [inspection, setInspection] = useState<{ source: string; id: string }>();
   const source = JSON.stringify([scene.organizationId, scene.id, scene.revision]);
@@ -59,6 +60,7 @@ export function SceneDiagram({ scene, title, options = {}, screenMode, sizingSec
   const framedLength = drawing && drawing.view.target.maxX - drawing.view.target.minX;
   const framedWidth = drawing && drawing.view.target.maxY - drawing.view.target.minY;
   const screen = drawing?.screen;
+  const hiddenEquipment = hideEquipment ? new Set(scene.entities.filter(entity => entity.kind === "equipment").map(entity => entity.id)) : undefined;
   const crop = drawing && !!(drawing.clippedEntities || drawing.croppedDetails);
   const cropMessage = drawing && crop ? `${drawing.clippedEntities} markers / ${drawing.croppedDetails} authored details outside view.` : null;
   const frameSummary = framedLength !== null && framedWidth !== null
@@ -78,7 +80,7 @@ export function SceneDiagram({ scene, title, options = {}, screenMode, sizingSec
     {compactFallback ? <span className="programme-diagram-available">Diagram in session preview</span> : drawing && size ? <>
     <svg role="img" aria-labelledby={`${id}-title`} aria-describedby={`${id}-desc`} width="100%" height="100%" viewBox={`0 0 ${size.width} ${size.height}`} overflow="hidden">
       <title id={`${id}-title`}>{title}</title><desc id={`${id}-desc`}>Scene {scene.id}, revision {scene.revision}. Metres. {scene.field.length} by {scene.field.width}. Snapshot {drawing.seconds} seconds. {drawing.stage ?? "Static scene"}. {drawing.clippedEntities} cropped markers. {drawing.outsideField} anchors outside pitch. {drawing.labelCollisions} label overlaps.{compact ? " Player and equipment details are available in the session preview." : screen ? " Inspect diagram labels and players below the pitch." : ""}</desc>
-      {drawing.nodes.map(renderDrawingNode)}
+      {drawing.nodes.filter(node => !hiddenEquipment?.has(String(node.attrs["data-entity-id"]))).map(renderDrawingNode)}
     </svg>
     {!screenMode && <span className="scene-diagram-caption">{status}</span>}
     {!screenMode && crop && options.paint === "coaching-light" && <span className="scene-diagram-crop-warning" role="status" style={{ position: "absolute", top: 6, left: 8, right: 8, padding: "4px 8px", background: "#fff7df", color: "#25341f", fontSize: 13, borderRadius: 3 }}>This frame crops {drawing.clippedEntities} markers / {drawing.croppedDetails} authored details. Use Fit all content to inspect them.</span>}

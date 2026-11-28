@@ -1,6 +1,13 @@
-import { expect, test, type Page } from "@playwright/test";
+import { closeViewSettings, openViewSettings } from "../fixtures/diagram-view-controls";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { coachingPresentationBundle } from "../fixtures/coaching-presentation";
 import { domainBundleSchema } from "../../lib/domain/validation";
+
+async function chooseFit(workspace: Locator, name: string) {
+  const settings = await openViewSettings(workspace);
+  await settings.getByRole("button", { name, exact: true }).click();
+  await closeViewSettings(settings);
+}
 
 async function viewerFixture(page: Page, { activityCount, areaLength }: { activityCount?: number; areaLength?: number } = {}) {
   const { bundle, session, scene } = coachingPresentationBundle();
@@ -72,7 +79,7 @@ test("separates activity, diagram and authored stages and keeps the pitch stable
   const board = tactical.locator(".scene-diagram");
   await expect(board).toHaveAttribute("data-frame-fit", "all");
   await expect(board).toHaveAttribute("data-cropped-details", "0");
-  await tactical.getByRole("button", { name: "Fit exercise", exact: true }).click();
+  await chooseFit(tactical, "Fit exercise");
   await expect(board).toHaveAttribute("data-frame-length", "12");
   await expect(board).toHaveAttribute("data-frame-width", "20");
   await expect(board.locator("[data-entity-id=p6]")).toHaveAttribute("data-world-x", "3.5");
@@ -87,20 +94,21 @@ test("separates activity, diagram and authored stages and keeps the pitch stable
   const stage = tactical.getByRole("combobox", { name: "Scene stage" });
   await stage.focus();
   await page.keyboard.press("ArrowDown");
-  await expect(stage.locator("option:checked")).toHaveText("3 of 6 · Authored phase 3");
+  await expect(stage.locator("option:checked")).toHaveText("Stage 3 · Authored phase 3");
   await expect(board.locator("[data-entity-id=p6]")).toHaveAttribute("data-world-x", "5");
   await expect(board).toHaveAttribute("data-frame-fit", "exercise");
   await tactical.getByRole("button", { name: "Saved view" }).click();
   await expect(board).toHaveAttribute("data-time", "1");
-  await tactical.getByRole("button", { name: "Fit all", exact: true }).click();
+  await chooseFit(tactical, "Fit all");
   await expect(board).toHaveAttribute("data-frame-fit", "all");
   await expect(board).toHaveAttribute("data-cropped-details", "0");
-  await tactical.getByRole("button", { name: "Fit pitch", exact: true }).click();
+  await chooseFit(tactical, "Fit pitch");
   await expect(board).toHaveAttribute("data-frame-fit", "pitch");
-  await tactical.getByRole("button", { name: "Fit exercise", exact: true }).click();
+  await chooseFit(tactical, "Fit exercise");
   await expect(board).toHaveAttribute("data-time", "1");
   const bounds = (await board.boundingBox())!;
-  expect(bounds.width).toBeGreaterThan(780);
+  expect(bounds.width).toBeGreaterThan(200);
+  expect((bounds.width - 30) / (bounds.height - 30)).toBeCloseTo(12 / 20, 1);
   expect(bounds.height).toBeGreaterThan(320);
   expect(bounds.y + bounds.height).toBeLessThanOrEqual(page.viewportSize()!.height);
   const guidance = page.getByRole("complementary", { name: "Coaching information" });
@@ -138,7 +146,7 @@ test("separates activity, diagram and authored stages and keeps the pitch stable
   await expect(board).toHaveAttribute("data-clipped", "0");
   await expect(board).toHaveAttribute("data-cropped-details", "0");
   await expect(tactical.getByText("This attachment sits outside the activity area.", { exact: false })).toBeVisible();
-  await tactical.getByRole("button", { name: "Fit exercise", exact: true }).click();
+  await chooseFit(tactical, "Fit exercise");
   await expect(tactical.getByRole("status")).toContainText("outside view");
   await tactical.getByRole("button", { name: "Show all", exact: true }).click();
   await expect(board).toHaveAttribute("data-clipped", "0");
@@ -266,7 +274,7 @@ test("review D shows a framing warning and renders the exact diagram with its sa
   await page.goto(fixture.url);
   const tactical = page.getByRole("region", { name: "Tactical workspace" });
   await expect(tactical.getByText(/Activity dimensions cannot frame this diagram/)).toBeVisible();
-  await tactical.getByRole("button", { name: "Fit exercise", exact: true }).click();
+  await chooseFit(tactical, "Fit exercise");
   const board = tactical.locator(".scene-diagram");
   await expect(board).toHaveAttribute("data-frame-length", "12");
   await expect(board).toHaveAttribute("data-frame-width", "20");
