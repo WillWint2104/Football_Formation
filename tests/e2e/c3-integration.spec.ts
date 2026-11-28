@@ -111,10 +111,17 @@ test("C3 complete coaching workflow: import, author, pin, accept, recover, round
   expect(accepted.package.document.session.activities[0].diagrams[0]).toEqual(before.package.document.session.activities[0].diagrams[0]);
   expect(accepted.package.document.session.activities.slice(1)).toEqual(before.package.document.session.activities.slice(1));
   expect(accepted.package.document.session.activities[0].diagrams[1]).toEqual({ scene: { id: candidate.sceneId, revision: 1 }, representativeSeconds: 4 });
+  const acceptedBoard = panel(page).locator(".activity-diagram-canvas .scene-diagram");
+  await expect(acceptedBoard).toHaveAttribute("data-frame-fit", "exercise");
+  await expect(acceptedBoard).toHaveAttribute("data-clipped", /^[1-9]\d*$/);
+  const cropNotice = panel(page).getByText(/Current frame: [1-9]\d* markers.*outside view\./);
+  await expect(cropNotice).toBeVisible();
   const acceptedView = await openViewSettings(panel(page));
   await acceptedView.getByRole("button", { name: "Fit all content", exact: true }).click();
   await closeViewSettings(acceptedView);
-  await expect(panel(page).locator(".activity-diagram-canvas .scene-diagram")).toHaveAttribute("data-clipped", "0");
+  await expect(acceptedBoard).toHaveAttribute("data-frame-fit", "all");
+  await expect(acceptedBoard).toHaveAttribute("data-clipped", "0");
+  await expect(cropNotice).toHaveCount(0);
   await capture(page, info, "accepted-activity-diagrams");
   await page.getByRole("button", { name: "Add activity", exact: true }).click(); await openDesignerCoachingEditor(page);
   await page.getByLabel("Activity name", { exact: true }).fill("Cool-down - mobility and reflection");
