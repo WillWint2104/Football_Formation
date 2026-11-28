@@ -57,7 +57,7 @@ export function diagramFirstFixture({ defensiveHalf = false } = {}) {
   setPiece.stages[0].tracks.push({ id:"near-post", kind:"annotation", visibleFrom:0, visibleUntil:4,
     annotation:{ kind:"area", area:{ origin:{ x:95, y:37 }, length:6, width:8 }, label:"Near-post target" } });
   const scenes = [rondo, game, defensive ?? vertical, setPiece, stations];
-  const examples = [
+  const examples: readonly (readonly [string, number, string, string, string])[] = [
     ["Square Rondo", 12, "Receive side-on and find the free player.", "Play 5v2. Rotate the defenders after a regain.", "Add a one-touch pass after every third pass."],
     ["Small-sided transition game", 18, "Attack quickly when possession changes.", "Play 5v5 to two mini-goals. Restart with the closest spare ball.", "Give the team in possession six seconds to finish."],
     defensiveHalf
