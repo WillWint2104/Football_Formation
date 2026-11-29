@@ -7,15 +7,20 @@ import { evaluateScene, prepareScene, sceneDuration, type Point } from "@/lib/ta
 import { appendStage, movePose, posePreview, stageRanges, stageStart } from "@/lib/tactical/animation";
 import { animationExamples } from "@/lib/tactical/animation-examples";
 import { fitViewport, screenToWorld, worldToScreen, type Camera, type FitMode, type Projection, type Rotation } from "@/lib/tactical/viewport";
-import { addAnnotation, addEntity, arrangeObjects, moveObjects, recordEdit, removeObjects, reviseArrow, snapPoint, travel, type History, type TacticalEntityEquipment } from "@/lib/tactical/authoring";
+import { addAnnotation, addEntity, arrangeObjects, moveObjects, recordSnapshot, removeObjects, reviseArrow, snapPoint, travel, type History, type TacticalEntityEquipment } from "@/lib/tactical/authoring";
 import { editorExamples } from "@/lib/tactical/editor-examples";
 import { contextArea } from "@/lib/tactical/context";
 import { actionFrame } from "@/lib/tactical/framing";
 import { coachingExerciseArea } from "@/lib/tactical/coaching-view";
 import { SceneDiagram } from "./SceneDiagram";
 import { EditorProperties } from "./EditorProperties";
+import { ArrowAppearanceControls } from "./ArrowAppearanceControls";
+import { arrowAppearanceDefaults, arrowAppearanceKey, type ArrowAppearances } from "@/lib/tactical/arrow-appearance-preview";
+import type { Appearance } from "@/lib/domain/tactical-appearance";
 import { AnimationTimeline } from "./AnimationTimeline";
 import { AnimationProperties } from "./AnimationProperties";
+
+type EditorFrame = { scene: TacticalScene; appearances: ArrowAppearances };
 
 type Tool = "select" | "pan" | "player" | "ball" | "equipment" | "pass" | "run" | "press" | "rotation" | "zone" | "note";
 const gestureGuidance: Record<Tool, string> = {
@@ -49,12 +54,17 @@ const tools: [Tool, string, LucideIcon][] = [
 function startingRotation(scene: TacticalScene): Rotation { const area = contextArea(scene); return scene.context?.kind === "pitch" && area.width > area.length ? 270 : 0; }
 
 /** Production authoring surface uses the same world projection/drawing primitives as saved coaching guides. */
-export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave, canSave, saveLabel, presentation, dirtyBaseline, recoveryWorkspace = false, initialSeconds = 0 }: { initial: TacticalScene; readOnly: boolean; onDirty: (dirty: boolean) => void; onSave: (scene: TacticalScene) => Promise<void>; canSave: boolean; saveLabel: string; presentation?: "coaching"; dirtyBaseline?: TacticalScene; recoveryWorkspace?: boolean; initialSeconds?: number }) {
+export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave, canSave, saveLabel, presentation, dirtyBaseline, recoveryWorkspace = false, initialSeconds = 0, appearancePilot = false }: { initial: TacticalScene; readOnly: boolean; onDirty: (dirty: boolean) => void; onSave: (scene: TacticalScene) => Promise<void>; canSave: boolean; saveLabel: string; presentation?: "coaching"; dirtyBaseline?: TacticalScene; recoveryWorkspace?: boolean; initialSeconds?: number; appearancePilot?: boolean }) {
   const readOnly = historical || initial.schemaVersion === "1.1";
   const coaching = presentation === "coaching", [propertiesOpen, setPropertiesOpen] = useState(!coaching);
   const propertiesId = useId();
-  const [history, setHistory] = useState<History>(() => ({ past: [], present: initial, future: [] }));
-  const scene = history.present, [selected, setSelected] = useState<string[]>([]), [tool, setTool] = useState<Tool>("select");
+  const [history, setHistory] = useState<History<EditorFrame>>(() => ({ past: [], present: { scene: initial, appearances: {} }, future: [] }));
+  const { scene, appearances } = history.present;
+  const [selected, setSelected] = useState<string[]>(() => {
+    const arrow = appearancePilot && initial.stages[0]?.tracks.find(track => track.kind === "annotation" && track.annotation.kind === "arrow");
+    return arrow ? [`annotation:${arrow.id}`] : [];
+  });
+  const [tool, setTool] = useState<Tool>("select");
   const [animation, setAnimation] = useState(() => initial.stages.length > 1 || initial.stages.some((s) => s.durationSeconds !== 1 || s.hiddenEntityIds?.length || s.tracks.some((t) => t.kind !== "annotation" || t.visibleFrom > 0 || t.visibleUntil < s.durationSeconds)));
   const [seconds, setSeconds] = useState(initialSeconds), [stageId, setStageId] = useState(() => evaluateScene(initial, initialSeconds).stage?.id ?? initial.stages[0]?.id ?? ""), [playing, setPlaying] = useState(false), [speed, setSpeed] = useState(1), [ghosts, setGhosts] = useState(true), [paths, setPaths] = useState<"active" | "stage" | "none">("active");
   const duration = sceneDuration(scene), time = animation || recoveryWorkspace ? Math.min(seconds, duration) : 0;
@@ -68,6 +78,19 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
   const arrowHelpId = useId();
   const selectedArrow = !readOnly && !playing && tool === "select" && selected.length === 1 && (!animation || paths !== "none")
     ? previewPose.annotations.find(item => `annotation:${item.id}` === selected[0] && item.annotation.kind === "arrow") : undefined;
+  const appearanceKey = appearancePilot && selectedArrow && previewPose.stage
+    ? arrowAppearanceKey(previewPose.stage.id, selectedArrow.id) : undefined;
+  function changeAppearance(value: Appearance | undefined) {
+    if (appearanceKey === undefined) return;
+    const key = appearanceKey;
+    setHistory(h => {
+      const appearances = { ...h.present.appearances };
+      if (value) appearances[key] = value;
+      else delete appearances[key];
+      return recordSnapshot(h, { ...h.present, appearances });
+    });
+    setMessage(value ? "Arrow appearance updated in this draft." : "Diagram default restored.");
+  }
   const [endpointPreview, setEndpointPreview] = useState<{ scene: TacticalScene; view: Projection; endpoint: Endpoint; at: Point }>();
   const clock = useRef(initialSeconds);
   const [team, setTeam] = useState<"a" | "b" | "neutral">("a"), [equipment, setEquipment] = useState<TacticalEntityEquipment>("cone");
@@ -95,8 +118,26 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
   // A local acknowledged save changes the warning baseline without resetting undo history.
   useEffect(() => { onDirty(JSON.stringify(scene) !== JSON.stringify(dirtyBaseline ?? initial)); }, [scene, initial, dirtyBaseline, onDirty]);
   /** Validate and commit one undoable edit; rejected geometry leaves the last valid scene intact. */
-  const edit = (next: TacticalScene, before?: TacticalScene) => {
-    try { const valid = prepareScene(next); setPlaying(false); syncStageTime(valid); setHistory((h) => recordEdit(h, valid, before)); setMessage("Diagram updated · geometry retained in metres."); }
+  const edit = (next: TacticalScene, before?: TacticalScene, resetAppearances = false) => {
+    try {
+      const valid = prepareScene(next);
+      setPlaying(false);
+      syncStageTime(valid);
+      setHistory(h => {
+        let appearances = h.present.appearances;
+        if (resetAppearances) appearances = {};
+        else if (Object.keys(appearances).length) {
+          const retained = valid.stages.flatMap(stage => stage.tracks.flatMap(track => {
+            if (track.kind !== "annotation" || track.annotation.kind !== "arrow") return [];
+            const key = arrowAppearanceKey(stage.id, track.id);
+            return appearances[key] ? [[key, appearances[key]] as const] : [];
+          }));
+          if (retained.length !== Object.keys(appearances).length) appearances = Object.fromEntries(retained);
+        }
+        return recordSnapshot(h, { scene: valid, appearances }, { ...h.present, scene: before ?? h.present.scene });
+      });
+      setMessage("Diagram updated · geometry retained in metres.");
+    }
     catch { setMessage("Change rejected. Check dimensions, required text, player number (1–99), facing (0–359°) and coordinate limits."); }
   };
   /** Clone the draft before a property mutation so history and source revisions stay immutable. */
@@ -126,7 +167,7 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
     selectStage(current?.stage.id ?? ""); clock.current = value; setSeconds(value);
   }
   /** History restores the exact scene and keeps the inspector's selection/time attached to the same stage identity. */
-  function historyStep(direction: "undo" | "redo") { cancelEndpoint(); setPlaying(false); const next = travel(history, direction); syncStageTime(next.present); setHistory(next); }
+  function historyStep(direction: "undo" | "redo") { cancelEndpoint(); setPlaying(false); const next = travel(history, direction); syncStageTime(next.present.scene); setHistory(next); }
   /** One elapsed-time clock drives the pure evaluator, independent of frame rate or display speed. */
   useEffect(() => {
     if (!playing) return;
@@ -305,7 +346,7 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
       const posed = g.poseStage ? { ...g.before, entities: evaluateScene(posePreview(g.before, g.poseStage, time), time).entities } : g.before;
       const anchor = posed.entities.find((e) => g.ids.includes(`entity:${e.id}`))?.position ?? g.from;
       const target = snapPoint({ x: anchor.x + dx, y: anchor.y + dy }, posed, g.ids, snap ? grid : null, objects, 10 / g.view.scale);
-      try { const next = moveSelection(g.before, g.ids, target.x - anchor.x, target.y - anchor.y, g.poseStage, g.poseSeconds); setHistory((h) => ({ ...h, present: next })); } catch { setMessage("Movement rejected. Animate players/balls; position equipment in Layout mode."); }
+      try { const next = moveSelection(g.before, g.ids, target.x - anchor.x, target.y - anchor.y, g.poseStage, g.poseSeconds); setHistory((h) => ({ ...h, present: { ...h.present, scene: next } })); } catch { setMessage("Movement rejected. Animate players/balls; position equipment in Layout mode."); }
     }
   }
   /** Commit one history entry per drag; clicks and snap-collapsed drags use nonzero defaults. */
@@ -318,7 +359,7 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
       if (g.moved) operate(() => reviseArrow(g.before, g.stageId, g.arrowId, { [g.endpoint]: endpointPosition(g, event, view) }));
       return;
     }
-    if (g.kind === "move" && g.moved) setHistory((h) => recordEdit(h, h.present, g.before));
+    if (g.kind === "move" && g.moved) setHistory((h) => recordSnapshot(h, h.present, { ...h.present, scene: g.before }));
     if (g.kind === "draw") {
       const to = snapped(screenToWorld(point(event), g.view), g.view, []);
       addAt(g.from, g.tool, g.moved && Math.hypot(to.x - g.from.x, to.y - g.from.y) > .000001 ? to : undefined);
@@ -330,7 +371,7 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
     if (!g || (event && event.pointerId !== g.pointerId)) return;
     gesture.current = null;
     if (g.surface.hasPointerCapture(g.pointerId)) g.surface.releasePointerCapture(g.pointerId);
-    if (g.kind === "move") setHistory((h) => ({ ...h, present: g.before }));
+    if (g.kind === "move") setHistory((h) => ({ ...h, present: { ...h.present, scene: g.before } }));
     if (g.kind === "endpoint") {
       setEndpointPreview(undefined);
       setMessage("Arrow endpoint edit cancelled.");
@@ -414,7 +455,7 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
   }) : [];
   const exampleControls = <>
       <label>Example setup<select aria-label="Example setup" value={example} disabled={readOnly} onChange={(e) => setExample(e.target.value)}><optgroup label="Static diagrams">{editorExamples.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}</optgroup><optgroup label="Animation examples">{animationExamples.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}</optgroup></select></label>
-      <button disabled={readOnly} onClick={() => { const e = [...editorExamples, ...animationExamples].find((e) => e.id === example)!; edit({ ...structuredClone(e.scene), id: scene.id, revision: scene.revision, organizationId: scene.organizationId }); setSelected([]); setStageId(e.scene.stages[0]?.id ?? ""); setSeconds(0); clock.current = 0; setAnimation(example.startsWith("animation-")); frame("context", e.scene); setRotation(startingRotation(e.scene)); if (example.startsWith("animation-") && example !== "animation-full") frameAction(false, e.scene, e.scene.stages[0].id, true); }}>Apply setup</button>
+      <button disabled={readOnly} onClick={() => { const e = [...editorExamples, ...animationExamples].find((e) => e.id === example)!; edit({ ...structuredClone(e.scene), id: scene.id, revision: scene.revision, organizationId: scene.organizationId }, undefined, true); setSelected([]); setStageId(e.scene.stages[0]?.id ?? ""); setSeconds(0); clock.current = 0; setAnimation(example.startsWith("animation-")); frame("context", e.scene); setRotation(startingRotation(e.scene)); if (example.startsWith("animation-") && example !== "animation-full") frameAction(false, e.scene, e.scene.stages[0].id, true); }}>Apply setup</button>
     </>;
   const fitControls = animation ? <><button aria-pressed={!customArea && fit === "context" && !camera} onClick={() => frame("context")}>Overview</button><button aria-label="Fit stage / Action" aria-pressed={!!customArea && framing.startsWith("Action") && !camera} onClick={() => frameAction()}>Fit stage</button><button aria-label="Detail / Focus selection" disabled={!selected.length} aria-pressed={!!customArea && framing.startsWith("Detail") && !camera} onClick={() => frameAction(true)}>Detail</button></> : <><button onClick={() => frame("context")}>Fit exercise</button><button onClick={() => frame("all")}>Fit all</button><button onClick={() => frame("pitch")}>{scene.context?.kind === "neutral" ? "Fit boundary" : "Fit pitch"}</button></>;
   const selectedEntity = selected.length === 1 ? previewEntities.find(entity => selected[0] === `entity:${entity.id}`) : undefined;
@@ -441,7 +482,7 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
   const topbar = <div className="editor-topbar"><div className="editor-mode" aria-label="Authoring mode"><button aria-pressed={!animation} onClick={() => { cancelEndpoint(); if (animation) clearAnnotationSelection(); setPlaying(false); setAnimation(false); setSeconds(0); clock.current = 0; }}>Layout</button><button aria-pressed={animation} onClick={() => { cancelEndpoint(); if (!animation) { clearAnnotationSelection(); setStageId(scene.stages[0]?.id ?? ""); } setPlaying(false); setAnimation(true); setTool("select"); if (!scene.stages.length && !readOnly) operate(() => appendStage(scene)); }}>Animation</button></div>
       {recoveryWorkspace ? toolbarMenu("Examples", exampleControls) : exampleControls}
       <button type="button" aria-expanded={propertiesOpen} aria-controls={propertiesId} onClick={() => setPropertiesOpen(open => !open)}>{propertiesOpen ? "Hide properties" : "Properties"}</button><span className="editor-spacer" /><button aria-label="Undo" disabled={readOnly || !history.past.length} onClick={() => historyStep("undo")}>↶{!recoveryWorkspace && " Undo"}</button><button aria-label="Redo" disabled={readOnly || !history.future.length} onClick={() => historyStep("redo")}>↷{!recoveryWorkspace && " Redo"}</button>
-      <button className="calendar-primary" disabled={readOnly || !canSave || !!endpointPreview} onClick={() => { if (readOnly) return; cancelEndpoint(); setPlaying(false); void onSave(scene); }}>{saveLabel}</button></div>;
+      {!appearancePilot && <button className="calendar-primary" disabled={readOnly || !canSave || !!endpointPreview} onClick={() => { if (readOnly) return; cancelEndpoint(); setPlaying(false); void onSave(scene); }}>{saveLabel}</button>}</div>;
   const pitchTools = <div className="editor-pitch-tools">
       <div className="editor-tools" role="toolbar" aria-label="Drawing tools">{tools.map(([id, label, Icon]) => <button key={id} title={label.slice(2)} aria-pressed={tool === id} disabled={readOnly && !["select", "pan"].includes(id) || animation && ["player", "ball", "equipment"].includes(id)} onClick={() => { cancelEndpoint(); setTool(id); }}><Icon size={17} aria-hidden="true" /><span className="sr-only">{label}</span></button>)}</div>
       <div className="editor-viewbar">{recoveryWorkspace
@@ -460,7 +501,7 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
           height: !coaching && !recoveryWorkspace ? canvasHeight ?? 360 : undefined,
           "--editor-available-height": recoveryWorkspace && canvasHeight !== undefined ? `${canvasHeight}px` : undefined,
         } as CSSProperties}>
-        <SceneDiagram scene={endpointPreview?.scene ?? scene} title="Editable tactical diagram" screenMode={coaching || expanded || recoveryWorkspace ? "expanded" : "standard"} options={{ padding, fit, surface: recoveryWorkspace ? "transparent" : undefined, paint: coaching || recoveryWorkspace ? "coaching-light" : undefined, exerciseArea, customArea, camera, rotation, setPieceFocus: focus, seconds: time, poseStageId: animation && !playing ? stage?.id : undefined, gridMetres: showGrid ? grid : undefined, guides, labels: true, paths: animation ? paths : "stage", selectedIds: selected, ghosts: ghostPositions }} interaction={{ down, move, up, cancel, lostCapture: cancel, overlay: arrowHandles, heldView: endpointPreview?.view }} />
+        <SceneDiagram scene={endpointPreview?.scene ?? scene} title="Editable tactical diagram" screenMode={coaching || expanded || recoveryWorkspace ? "expanded" : "standard"} options={{ arrowAppearances: appearancePilot ? appearances : undefined, padding, fit, surface: recoveryWorkspace ? "transparent" : undefined, paint: coaching || recoveryWorkspace ? "coaching-light" : undefined, exerciseArea, customArea, camera, rotation, setPieceFocus: focus, seconds: time, poseStageId: animation && !playing ? stage?.id : undefined, gridMetres: showGrid ? grid : undefined, guides, labels: true, paths: animation ? paths : "stage", selectedIds: selected, ghosts: ghostPositions }} interaction={{ down, move, up, cancel, lostCapture: cancel, overlay: arrowHandles, heldView: endpointPreview?.view }} />
       </div>
       <div className="editor-status"><span>{animation ? `${framing}${camera ? " · manual" : ""}` : "Blue / red · yellow neutral"}</span><span>→ Pass · ⇢ Run · Press · ↝ Rotation</span><span>{scene.entities.length} objects · {selected.length} selected · {Math.round((camera?.zoom ?? 1) * 100)}% · {rotation}°</span></div>
       {animation && <AnimationTimeline scene={scene} selected={stage?.id ?? ""} seconds={time} playing={playing} speed={speed} disabled={readOnly} onSeek={seek} onStage={(id) => { const r = stageRanges(scene).find((s) => s.stage.id === id)!; seek(r.start, false); selectStage(id); }} onPlay={() => { if (playing) setPlaying(false); else { cancelEndpoint(); clearAnnotationSelection(); clock.current = time >= duration ? 0 : time; setSeconds(clock.current); setPlaying(true); } }} onRestart={() => seek(0)} onSpeed={setSpeed} onAdd={() => { try { cancelEndpoint(); const next = appendStage(scene); edit(next); const r = stageRanges(next).at(-1)!; selectStage(r.stage.id); clock.current = r.start; setSeconds(r.start); } catch { setMessage("Stage limit reached."); } }} />}
@@ -469,6 +510,8 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
     </section><aside id={propertiesId} hidden={!propertiesOpen} className="editor-inspector" aria-label="Contextual properties">
       <header className="editor-inspector-heading"><h2>Properties</h2><span>{recoveryWorkspace ? selectionLabel : selected.length ? `${selected.length} selected` : "Diagram"}</span></header>
       <fieldset disabled={readOnly || playing || !!endpointPreview}>
+      {appearanceKey && selectedArrow?.annotation.kind === "arrow" &&
+        <ArrowAppearanceControls key={appearanceKey} appearance={appearances[appearanceKey]} defaults={arrowAppearanceDefaults(selectedArrow.annotation.movement)} onChange={changeAppearance} />}
       {recoveryWorkspace && <EditorProperties scene={scene} selected={selected} mutate={mutate} edit={edit} onFrame={() => frame("context")} animation={animation} stageId={animation ? stage?.id : undefined} collapseField />}
       {animation && (recoveryWorkspace
         ? <details ref={stageSettings} className="recovery-board-option"><summary>Stage settings</summary><div><AnimationProperties scene={scene} stageId={stage?.id ?? ""} selected={selected} seconds={time} onSeekPose={(value) => seek(value, false)} operate={operate} /></div></details>

@@ -1,3 +1,4 @@
+import { arrowAppearanceKey, paintArrowAppearance, type ArrowAppearances } from "./arrow-appearance-preview";
 import { paintBodies } from "./path-bodies";
 import { paintPath, pathInkPadding, usesPathBody } from "./path-paint";
 import { pathBounds } from "./path-geometry";
@@ -12,7 +13,7 @@ import { boxesOverlap, grassGrain, numberInk, screenCoachingPalette, screenGlyph
 export const TACTICAL_RENDERER_VERSION = "svg-2d/1.3.0";
 
 export type SvgNode = { tag: "g" | "rect" | "line" | "circle" | "path" | "polyline" | "polygon" | "text" | "title" | "defs" | "pattern" | "linearGradient" | "stop"; attrs: Record<string, string | number>; children?: SvgNode[]; text?: string };
-export type DrawingOptions = { pathReveal?: { stageId: string; trackId: string; optionIds: readonly string[] }; surface?: "transparent"; areaLabels?: boolean; width: number; height: number; padding?: number; fit?: FitMode; exerciseArea?: TrainingArea; authoredArea?: TrainingArea; customArea?: TrainingArea; camera?: Camera; seconds?: number; poseStageId?: string; gridMetres?: number; guides?: boolean; labels?: boolean; paths?: "stage" | "active" | "none"; markings?: "auto" | "football" | "boundary" | "none"; rotation?: Rotation; setPieceFocus?: "delivery" | "box"; contextMask?: boolean; selectedIds?: string[]; ghosts?: { id: string; position: Point; label: string }[]; paint?: "coaching-light"; screen?: { mode: DiagramSize; id: string; sizingSeconds?: number; inspected?: string; viewer?: boolean; labelArea?: TrainingArea } };
+export type DrawingOptions = { arrowAppearances?: ArrowAppearances; pathReveal?: { stageId: string; trackId: string; optionIds: readonly string[] }; surface?: "transparent"; areaLabels?: boolean; width: number; height: number; padding?: number; fit?: FitMode; exerciseArea?: TrainingArea; authoredArea?: TrainingArea; customArea?: TrainingArea; camera?: Camera; seconds?: number; poseStageId?: string; gridMetres?: number; guides?: boolean; labels?: boolean; paths?: "stage" | "active" | "none"; markings?: "auto" | "football" | "boundary" | "none"; rotation?: Rotation; setPieceFocus?: "delivery" | "box"; contextMask?: boolean; selectedIds?: string[]; ghosts?: { id: string; position: Point; label: string }[]; paint?: "coaching-light"; screen?: { mode: DiagramSize; id: string; sizingSeconds?: number; inspected?: string; viewer?: boolean; labelArea?: TrainingArea } };
 export type DiagramDetail = { id: string; kind: "annotation" | "player"; text: string };
 export type SceneDrawing = { nodes: SvgNode[]; view: Projection; sceneId: string; revision: number; seconds: number; stage: string | null; gridSpacing: number | null; clippedEntities: number; croppedDetails: number; outsideField: number; labelCollisions: number; anchors: { id: string; world: Point; screen: Point }[]; screen?: { numberSize: number; playerDiameter: number; numbersHidden: boolean; crowded: boolean; playerOverlaps: number; deferredLabels: number; details: DiagramDetail[] } };
 const node = (tag: SvgNode["tag"], attrs: SvgNode["attrs"], text?: string, children?: SvgNode[]): SvgNode => ({ tag, attrs, ...(text === undefined ? {} : { text }), ...(children ? { children } : {}) });
@@ -247,8 +248,16 @@ export function drawScene(input: unknown, options: DrawingOptions, heldView?: Pr
         : place([at.y + 4, at.y - 42, at.y + a.area.width * view.scale - 23, at.y + 24, at.y + a.area.width * view.scale - 46, 4, view.height - 24].flatMap((y) => [at.x + 7, at.x + a.area.length * view.scale - w - 7, at.x + (a.area.length * view.scale - w) / 2].map((x) => ({ x, y, w, h: 17 }))));
       if (!box) continue;
       labels.push(node("g", profile ? { pointerEvents: "none" } : {}, undefined, [node("rect", { x: box.x, y: box.y, width: box.w, height: viewer ? 21 : 17, rx: viewer ? 5 : 3, fill: c.outline, fillOpacity: 0.9, ...(viewer ? { stroke: c.line, strokeOpacity: .33 } : {}) }), text({ x: box.x + 5, y: box.y + (viewer ? 14 : 12) }, value, viewer ? { fontSize: 11, fontWeight: 600 } : { fontSize: 10 }), title(a.label)]));
-    } else if (a.kind === "arrow" && options.paths !== "none") overlays.push(node("g", { "data-annotation-id": track.id }, undefined, [node("polyline", { points: [p(a.from), p(a.to)].map((q) => `${q.x},${q.y}`).join(" "), fill: "none", stroke: c.outline, strokeOpacity: 0, strokeWidth: 12, pointerEvents: "stroke" }), ...arrow([p(a.from), p(a.to)], a.movement, c)]));
-    else if (a.kind === "note") {
+    } else if (a.kind === "arrow" && options.paths !== "none") {
+      const appearance = options.arrowAppearances && evaluated.stage
+        ? options.arrowAppearances[arrowAppearanceKey(evaluated.stage.id, track.id)] : undefined;
+      const glyph = appearance && Math.hypot(a.to.x - a.from.x, a.to.y - a.from.y) > .000001
+        ? paintArrowAppearance(a, appearance, view, compact) : arrow([p(a.from), p(a.to)], a.movement, c);
+      overlays.push(node("g", { "data-annotation-id": track.id, ...(appearance && { "data-arrow-appearance": "preview" }) }, undefined, [
+        node("polyline", { points: [p(a.from), p(a.to)].map(q => `${q.x},${q.y}`).join(" "), fill: "none", stroke: c.outline, strokeOpacity: 0, strokeWidth: 12, pointerEvents: "stroke" }),
+        ...glyph,
+      ]));
+    } else if (a.kind === "note") {
       const key = `annotation:${track.id}`, at = p(a.position);
       if (profile && !compact) details.push({ id: key, kind: "annotation", text: a.text });
       if (!inFrame(at, 0)) continue;
