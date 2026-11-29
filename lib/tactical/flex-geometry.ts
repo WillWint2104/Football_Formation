@@ -1,4 +1,4 @@
-import type { PathNode, PathSegment, Point, TacticalPath } from "../domain/tactical-path";
+import { pathIndex, type PathNode, type PathSegment, type Point, type TacticalPath } from "../domain/tactical-path";
 import { controls, divide } from "./path-geometry";
 
 export type FlexGeometry = Pick<TacticalPath, "root" | "nodes" | "segments" | "options">;
@@ -31,16 +31,16 @@ function cubic(edge: PathSegment, [a, b, c, d]: ReturnType<typeof controls>): Ex
 }
 
 export function insertFlexPoint(path: FlexGeometry, edgeId: string, t: number, nodeId: string, edgeAfterId: string): FlexGeometry {
-  const i = path.segments.findIndex(s => s.id === edgeId), edge = path.segments[i];
+  const edge = path.segments.find(s => s.id === edgeId);
   if (!edge || path.nodes.length >= MAX_FLEX_NODES || !(t > .015 && t < .985)) return path;
   const [left, right] = divide(segmentControls(path, edge), t);
   const point: PathNode = { id: nodeId, position: left[3], point: edge.kind === "cubic" ? "smooth" : "corner" };
   const a = { id: edge.id, kind: "line", from: edge.from, to: nodeId } as const;
   const b = { id: edgeAfterId, kind: "line", from: nodeId, to: edge.to } as const;
   return {
-    ...path, nodes: [...path.nodes.slice(0, i + 1), point, ...path.nodes.slice(i + 1)],
-    segments: [...path.segments.slice(0, i), edge.kind === "line" ? a : cubic(a, left),
-      edge.kind === "line" ? b : cubic(b, right), ...path.segments.slice(i + 1)],
+    ...path, nodes: path.nodes.flatMap(n => n.id === edge.from ? [n, point] : [n]),
+    segments: path.segments.flatMap(s => s.id === edge.id ? [edge.kind === "line" ? a : cubic(a, left),
+      edge.kind === "line" ? b : cubic(b, right)] : [s]),
   };
 }
 
@@ -77,14 +77,17 @@ export function moveFlexHandle(path: FlexGeometry, handle: FlexHandle, at: Point
   if (handle.kind === "node") return { ...path, nodes: path.nodes.map(n => n.id === handle.id ? { ...n, position: at } : n) };
   const edge = path.segments.find(s => s.id === handle.id);
   if (edge?.kind !== "cubic") return path;
-  const node = path.nodes.find(n => n.id === edge[handle.side])!;
+  const { nodes, incoming, outgoing } = pathIndex(path);
+  const node = nodes.get(edge[handle.side])!;
+  const children = outgoing.get(node.id)!;
+  const opposite = node.point === "smooth" && children.length === 1 ? (handle.side === "from" ? incoming.get(node.id) : children[0]) : undefined;
   const otherEnd = handle.side === "from" ? "to" : "from";
   const control = handle.side === "from" ? "fromControl" : "toControl";
   const otherControl = otherEnd === "from" ? "fromControl" : "toControl";
   const offset = minus(at, node.position);
   return { ...path, segments: path.segments.map(segment => {
     if (segment.id === edge.id) return { ...edge, [control]: offset };
-    if (node.point !== "smooth" || segment.kind !== "cubic" || segment[otherEnd] !== node.id || length(offset) < 1e-10) return segment;
+    if (segment.id !== opposite?.id || segment.kind !== "cubic" || length(offset) < 1e-10) return segment;
     return { ...segment, [otherControl]: times(direction(offset), -length(segment[otherControl])) };
   }) };
 }
@@ -93,20 +96,22 @@ export function translateFlexPath(path: FlexGeometry, delta: Point): FlexGeometr
   return { ...path, nodes: path.nodes.map(node => ({ ...node, position: plus(node.position, delta) })) };
 }
 
+/** Resolve neighbours by identity. Only a non-branching interior node can be smoothed. */
 export function flexPointMode(path: FlexGeometry, id: string, mode: PathNode["point"]): FlexGeometry {
-  const i = path.nodes.findIndex(n => n.id === id);
-  if (i <= 0 || i >= path.nodes.length - 1 || path.nodes[i].point === mode) return path;
-  const nodes = path.nodes.map(node => node.id === id ? { ...node, point: mode } : node);
+  const { nodes: index, incoming, outgoing } = pathIndex(path);
+  const node = index.get(id), before = incoming.get(id), next = outgoing.get(id) ?? [];
+  if (!node || !before || next.length !== 1 || node.point === mode) return path;
+  const nodes = path.nodes.map(n => n.id === id ? { ...n, point: mode } : n);
   if (mode === "corner") return { ...path, nodes };
-  const a = cubic(path.segments[i - 1], segmentControls(path, path.segments[i - 1]));
-  const b = cubic(path.segments[i], segmentControls(path, path.segments[i]));
-  const join = minus(nodes[i + 1].position, nodes[i - 1].position);
-  const axis = length(join) > 1e-8 ? direction(join) : direction(minus(nodes[i + 1].position, nodes[i].position));
-  a.toControl = times(axis, -(length(a.toControl) || length(minus(nodes[i].position, nodes[i - 1].position)) / 3));
-  b.fromControl = times(axis, length(b.fromControl) || length(minus(nodes[i + 1].position, nodes[i].position)) / 3);
-  const segments = path.segments.slice();
-  segments.splice(i - 1, 2, a, b);
-  return { ...path, nodes, segments };
+  const after = next[0];
+  const a = cubic(before, segmentControls(path, before));
+  const b = cubic(after, segmentControls(path, after));
+  const previous = index.get(before.from)!.position, following = index.get(after.to)!.position;
+  const join = minus(following, previous);
+  const axis = length(join) > 1e-8 ? direction(join) : direction(minus(following, node.position));
+  a.toControl = times(axis, -(length(a.toControl) || length(minus(node.position, previous)) / 3));
+  b.fromControl = times(axis, length(b.fromControl) || length(minus(following, node.position)) / 3);
+  return { ...path, nodes, segments: path.segments.map(s => s.id === a.id ? a : s.id === b.id ? b : s) };
 }
 
 export function setFlexSegmentKind(path: FlexGeometry, id: string, kind: PathSegment["kind"]): FlexGeometry {
@@ -120,15 +125,83 @@ export function setFlexSegmentKind(path: FlexGeometry, id: string, kind: PathSeg
   };
 }
 
+/** Preserve junctions and option endpoints. Explicit option removal owns pruning. */
 export function removeFlexPoint(path: FlexGeometry, id: string): FlexGeometry {
-  const i = path.nodes.findIndex(n => n.id === id);
-  if (i <= 0 || i >= path.nodes.length - 1) return path;
-  const a = path.segments[i - 1], b = path.segments[i];
+  const { incoming, outgoing } = pathIndex(path);
+  const a = incoming.get(id), children = outgoing.get(id) ?? [];
+  if (!a || children.length !== 1) return path;
+  const b = children[0];
   const line = { id: a.id, from: a.from, to: b.to, kind: "line" } as const;
   const controlA = segmentControls(path, a), controlB = segmentControls(path, b);
-  return { ...path, nodes: path.nodes.filter(n => n.id !== id), segments: [
-    ...path.segments.slice(0, i - 1),
-    a.kind === "line" && b.kind === "line" ? line : cubic(line, [controlA[0], controlA[1], controlB[2], controlB[3]]),
-    ...path.segments.slice(i + 1),
-  ] };
+  const joined = a.kind === "line" && b.kind === "line" ? line : cubic(line, [controlA[0], controlA[1], controlB[2], controlB[3]]);
+  return { ...path, nodes: path.nodes.filter(n => n.id !== id),
+    segments: path.segments.filter(s => s.id !== b.id).map(s => s.id === a.id ? joined : s) };
+}
+
+/** Each edge occurs in the root-to-leaf chains reachable through it. */
+export function flexOptionSegments(path: FlexGeometry) {
+  const { incoming } = pathIndex(path);
+  return new Map(path.options.map(option => {
+    const segments = new Set<string>();
+    let edge = incoming.get(option.terminal);
+    while (edge) { segments.add(edge.id); edge = incoming.get(edge.from); }
+    return [option.id, segments] as const;
+  }));
+}
+
+export type FlexBranchAnchor = { node: string } | { segment: string; t: number };
+
+export function flexBranchAnchor(path: FlexGeometry, node: string): FlexBranchAnchor | undefined {
+  const { incoming, outgoing } = pathIndex(path);
+  const children = outgoing.get(node);
+  if (children?.length) return { node };
+  const approach = incoming.get(node);
+  // The contract keeps options on leaves. Fork on the approach to leave the original option intact.
+  return approach ? { segment: approach.id, t: .66 } : undefined;
+}
+
+/** Add exactly one new destination and retain the old option IDs and geometry. */
+export function addFlexBranch(path: FlexGeometry, anchor: FlexBranchAnchor, at: Point,
+  ids: { junction: string; continuation: string; terminal: string; edge: string; option: string }): FlexGeometry {
+  if (path.nodes.length + ("segment" in anchor ? 2 : 1) > MAX_FLEX_NODES) return path;
+  const junction = "node" in anchor ? anchor.node : ids.junction;
+  const geometry = "node" in anchor ? path : insertFlexPoint(path, anchor.segment, anchor.t, ids.junction, ids.continuation);
+  const topology = pathIndex(geometry), node = topology.nodes.get(junction);
+  if (!node || !topology.outgoing.get(junction)?.length || length(minus(at, node.position)) <= 1e-6) return path;
+  return {
+    ...geometry,
+    nodes: [...geometry.nodes.map(n => n.id === junction ? { ...n, point: "corner" as const } : n),
+      { id: ids.terminal, position: at, point: "corner" }],
+    segments: [...geometry.segments, { id: ids.edge, kind: "line", from: junction, to: ids.terminal }],
+    options: [...geometry.options, { id: ids.option, terminal: ids.terminal, role: "alternative" }],
+  };
+}
+
+/** Translate the chosen option's exclusive nodes and leave shared junctions anchored. */
+export function translateFlexOption(path: FlexGeometry, id: string, delta: Point): FlexGeometry {
+  const routes = flexOptionSegments(path), route = routes.get(id);
+  if (!route) return path;
+  const nodes = new Set(path.segments.filter(edge => route.has(edge.id) &&
+    [...routes.values()].filter(ids => ids.has(edge.id)).length === 1).map(edge => edge.to));
+  return { ...path, nodes: path.nodes.map(node => nodes.has(node.id) ? { ...node, position: plus(node.position, delta) } : node) };
+}
+
+/** Remove an option's exclusive tail up to the closest surviving shared junction. */
+export function removeFlexOption(path: FlexGeometry, id: string): FlexGeometry {
+  const option = path.options.find(item => item.id === id);
+  if (!option || path.options.length <= 1) return path;
+  const { incoming, outgoing } = pathIndex(path);
+  const pruned = new Set<string>();
+  for (let node = option.terminal; node !== path.root;) {
+    if ((outgoing.get(node)?.length ?? 0) > 1) break;
+    pruned.add(node);
+    const parent = incoming.get(node);
+    if (!parent) break;
+    node = parent.from;
+  }
+  return {
+    ...path, nodes: path.nodes.filter(node => !pruned.has(node.id)),
+    segments: path.segments.filter(edge => !pruned.has(edge.to)),
+    options: path.options.filter(item => item.id !== id),
+  };
 }

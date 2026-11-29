@@ -61,7 +61,7 @@ const navigation: {
 function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
   const programme = ["/calendar", "/team-schedule"].includes(pathname);
-  const appearancePilot = process.env.NODE_ENV === "development" && ["/c7d-arrow-appearance", "/c7e-flexible-path"].includes(pathname);
+  const appearancePilot = process.env.NODE_ENV === "development" && ["/c7d-arrow-appearance", "/c7e-flexible-path", "/c7f-branching-path"].includes(pathname);
   const authoring = pathname === "/session-designer" || pathname === "/tactical-editor" || appearancePilot;
   const primary = ["/sessions", "/lineup", "/presentations", "/coaches"];
   return (

@@ -32,5 +32,5 @@ export function asArrowPath(arrow: ArrowAnnotation, appearance: Appearance, geom
 export function paintArrowAppearance(arrow: ArrowAnnotation, appearance: Appearance, view: Projection, compact: boolean, geometry?: FlexGeometry) {
   const path = asArrowPath(arrow, appearance, geometry);
   const scale = compact ? .54 : 1;
-  return appearance.body ? paintBodies(path, view, scale, compact, undefined, !!geometry) : paintPath(path, view, undefined, false, scale, compact);
+  return (appearance.body || geometry && geometry.options.length > 1) ? paintBodies(path, view, scale, compact, undefined, !!geometry) : paintPath(path, view, undefined, false, scale, compact);
 }

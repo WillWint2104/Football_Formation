@@ -2,7 +2,7 @@ import type { SvgNode } from "./drawing";
 import { worldToScreen, type Projection } from "./viewport";
 import type { Head, StrokeAppearance } from "../domain/tactical-appearance";
 import { controls, divide } from "./path-geometry";
-import type { Point, TacticalPath } from "../domain/tactical-path";
+import type { Point, PathSegment, TacticalPath } from "../domain/tactical-path";
 import { bodyLimits, profileWidth, type Body } from "../domain/tactical-body";
 import { compactAppearance, displayHead, resolvePathPaint } from "./path-paint";
 
@@ -114,13 +114,13 @@ function arrowMark(head: Marker, color: string, scale: number): SvgNode[] {
 type Run = { p: Point[]; prefix: number; ink: StrokeAppearance; body: Body | null;
   start?: Head | null; end?: Head | null; startTangent: Point; endTangent: Point };
 
-function renderRun(run: Run, view: Projection, scale: number, compact: boolean, inspectOutline = false): SvgNode[] {
+function renderRun(run: Run, view: Projection, scale: number, compact: boolean, inspectOutline = false, separateCasing = false): SvgNode[] {
   const { ink, body } = run;
   let span = measure(run.p);
   if (span.total < 0.5 || ink.opacity === 0) return [];
   const straight = span;
   const sharpTurn = body && "profile" in body && hasUnsafeTurn(span, body.widthPx * scale / 2);
-  const fallback = (reason: string) => renderRun({ ...run, body: null }, view, scale, compact).map((mark, i) =>
+  const fallback = (reason: string) => renderRun({ ...run, body: null }, view, scale, compact, false, separateCasing).map((mark, i) =>
     inspectOutline && i === 0 ? { ...mark, attrs: { ...mark.attrs, "data-flex-fallback": reason } } : mark);
   if (sharpTurn) return fallback("tight-turn");
   if (body?.kind === "wave" || body?.kind === "loft") {
@@ -252,7 +252,7 @@ function renderRun(run: Run, view: Projection, scale: number, compact: boolean, 
       const thick = railPair ? width * 0.28 : width;
       const attrs = { ...pattern, strokeLinecap: (start || end) && ink.pattern !== "dot" ? "butt" : ink.cap };
       if (outline && outline.opacity) nodes.push(line(rail, outline.color, thick + outline.widthPx * scale * 2,
-        { ...attrs, opacity: outline.opacity }));
+        { ...attrs, opacity: outline.opacity, ...(separateCasing && { "data-branch-casing": 1 }) }));
       nodes.push(line(rail, color, thick, attrs));
     }
     if (block) {
@@ -301,7 +301,9 @@ export function paintBodies(path: TacticalPath, view: Projection, scale: number,
     }
   }
   const rootEdge = outgoing.get(path.root)![0]?.id;
+  const joins = inspectOutline && path.options.length > 1;
   const runs: SvgNode[] = [];
+  const fallbackEdges = new Set<string>();
   for (const item of edgePlans.values()) {
     if (!shown.has(item.edge.to)) continue;
     const parent = incoming.get(item.edge.from);
@@ -319,14 +321,72 @@ export function paintBodies(path: TacticalPath, view: Projection, scale: number,
     const children = renderRun({ p, prefix: prefix.get(item.edge.from)!, ink: item.ink, body: item.body,
       start: item.edge.id === rootEdge ? displayHead(path.appearance.startHead, scale, compact) : null,
       end: terminals.has(last.edge.to) ? last.ink.endHead : null,
-      startTangent: item.startTangent, endTangent: last.endTangent }, view, scale, compact, inspectOutline);
+      startTangent: item.startTangent, endTangent: last.endTangent }, view, scale, compact, inspectOutline, joins);
+    if (joins && children.some(child => child.attrs["data-flex-fallback"])) for (const id of ids) fallbackEdges.add(id);
     runs.push({ tag: "g", attrs: { "data-path-segments": ids.join(" "), "data-path-body": item.body?.kind ?? "stroke",
       ...(item.branch ? { "data-path-option": item.branch } : {}), opacity: item.ink.opacity }, children: bodyEffects(children, item.ink, scale) });
   }
-  return runs;
+  if (!joins) return runs;
+
+  for (const [id] of nodes) {
+    const children = outgoing.get(id)!.filter(edge => shown.has(edge.to));
+    if (children.length < 2) continue;
+    const stem = incoming.get(id);
+    const ink = edgePlans.get((stem ?? children[0]).id)!.ink;
+    if (!ink.opacity) continue;
+    const atEnd = (edge: PathSegment, end: boolean) => {
+      const plan = edgePlans.get(edge.id)!;
+      return !fallbackEdges.has(edge.id) && plan.body && "profile" in plan.body
+        ? profileWidth(plan.body.profile, plan.body.widthPx * scale, Number(end)) : plan.ink.strokeWidthPx * scale;
+    };
+    // One rounded patch closes the run boundaries at a fork. Hollow channels keep their
+    // transparent shafts, with a short solid transition at the shared junction.
+    const radius = Math.max(...children.map(edge => atEnd(edge, false)), stem ? atEnd(stem, true) : 0) / 2;
+    const at = worldToScreen(nodes.get(id)!.position, view);
+    const color = compact && ink.body?.kind === "channel" ? shade(ink.color, "#ffffff", 0.24) : ink.color;
+    const patch: SvgNode = { tag: "circle", attrs: { cx: at.x, cy: at.y, r: radius,
+      fill: color, ...casing(ink, scale), "data-branch-junction": id } };
+    runs.push({ tag: "g", attrs: { opacity: ink.opacity }, children: bodyEffects([patch], ink, scale) });
+  }
+  return compositeBranchRuns(runs);
 }
 
 
+
+/** Paint casings and effects behind every face so fork caps cannot cut across another run. */
+function compositeBranchRuns(runs: SvgNode[]): SvgNode[] {
+  const sameOpacity = runs.every(run => run.attrs.opacity === runs[0]?.attrs.opacity);
+  const groupAlpha = sameOpacity ? Number(runs[0]?.attrs.opacity ?? 1) : 1;
+  const effects = new Map<string, SvgNode>(), casings: SvgNode[] = [], faces: SvgNode[] = [];
+  for (const run of runs) {
+    const opacity = sameOpacity ? 1 : Number(run.attrs.opacity);
+    const face: SvgNode[] = [], rim: SvgNode[] = [];
+    const pass = new Map<string, number>();
+    for (const child of run.children ?? []) {
+      if (child.attrs["data-path-effect"]) {
+        const alpha = Number(child.attrs.opacity) * opacity;
+        const kind = String(child.attrs["data-path-effect"]), index = pass.get(kind) ?? 0;
+        pass.set(kind, index + 1);
+        const signature = JSON.stringify([kind, index, child.attrs.transform ?? "", alpha,
+          child.children?.[0]?.attrs.stroke]);
+        const layer = effects.get(signature) ?? { ...child, attrs: { ...child.attrs, opacity: alpha }, children: [] };
+        layer.children!.push(...(child.children ?? []));
+        effects.set(signature, layer);
+      } else if (child.attrs["data-branch-casing"] || child.attrs.fill === "none" && child.tag === "path" && child.attrs.strokeOpacity) {
+        rim.push(child);
+      } else if (child.attrs.fill && child.attrs.fill !== "none" && child.attrs.strokeOpacity) {
+        const { stroke, strokeWidth, strokeOpacity, strokeLinejoin, ...attrs } = child.attrs;
+        const decoration = Object.fromEntries(Object.entries(attrs).filter(([name]) => !name.startsWith("data-")));
+        rim.push({ ...child, attrs: { ...decoration, fill: "none", stroke, strokeWidth, strokeOpacity, strokeLinejoin } });
+        face.push({ ...child, attrs });
+      } else face.push(child);
+    }
+    if (rim.length) casings.push({ tag: "g", attrs: { opacity }, children: rim });
+    if (face.length) faces.push({ ...run, attrs: { ...run.attrs, opacity }, children: face });
+  }
+  return [{ tag: "g", attrs: { opacity: groupAlpha, "data-branch-composite": 1 },
+    children: [...[...effects.values()].sort((a, b) => String(a.attrs["data-path-effect"]).localeCompare(String(b.attrs["data-path-effect"]))), ...casings, ...faces] }];
+}
 
 /** Test the actual closed outline for crossings between nonadjacent edges. */
 function crossesOutline(outline: Point[]) {

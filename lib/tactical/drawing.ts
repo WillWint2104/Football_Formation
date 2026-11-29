@@ -14,7 +14,7 @@ import { boxesOverlap, grassGrain, numberInk, screenCoachingPalette, screenGlyph
 export const TACTICAL_RENDERER_VERSION = "svg-2d/1.3.0";
 
 export type SvgNode = { tag: "g" | "rect" | "line" | "circle" | "path" | "polyline" | "polygon" | "text" | "title" | "defs" | "pattern" | "linearGradient" | "stop"; attrs: Record<string, string | number>; children?: SvgNode[]; text?: string };
-export type DrawingOptions = { arrowPaths?: FlexPaths; arrowAppearances?: ArrowAppearances; pathReveal?: { stageId: string; trackId: string; optionIds: readonly string[] }; surface?: "transparent"; areaLabels?: boolean; width: number; height: number; padding?: number; fit?: FitMode; exerciseArea?: TrainingArea; authoredArea?: TrainingArea; customArea?: TrainingArea; camera?: Camera; seconds?: number; poseStageId?: string; gridMetres?: number; guides?: boolean; labels?: boolean; paths?: "stage" | "active" | "none"; markings?: "auto" | "football" | "boundary" | "none"; rotation?: Rotation; setPieceFocus?: "delivery" | "box"; contextMask?: boolean; selectedIds?: string[]; ghosts?: { id: string; position: Point; label: string }[]; paint?: "coaching-light"; screen?: { mode: DiagramSize; id: string; sizingSeconds?: number; inspected?: string; viewer?: boolean; labelArea?: TrainingArea } };
+export type DrawingOptions = { arrowFocus?: { key: string; segments: readonly string[] }; arrowPaths?: FlexPaths; arrowAppearances?: ArrowAppearances; pathReveal?: { stageId: string; trackId: string; optionIds: readonly string[] }; surface?: "transparent"; areaLabels?: boolean; width: number; height: number; padding?: number; fit?: FitMode; exerciseArea?: TrainingArea; authoredArea?: TrainingArea; customArea?: TrainingArea; camera?: Camera; seconds?: number; poseStageId?: string; gridMetres?: number; guides?: boolean; labels?: boolean; paths?: "stage" | "active" | "none"; markings?: "auto" | "football" | "boundary" | "none"; rotation?: Rotation; setPieceFocus?: "delivery" | "box"; contextMask?: boolean; selectedIds?: string[]; ghosts?: { id: string; position: Point; label: string }[]; paint?: "coaching-light"; screen?: { mode: DiagramSize; id: string; sizingSeconds?: number; inspected?: string; viewer?: boolean; labelArea?: TrainingArea } };
 export type DiagramDetail = { id: string; kind: "annotation" | "player"; text: string };
 export type SceneDrawing = { nodes: SvgNode[]; view: Projection; sceneId: string; revision: number; seconds: number; stage: string | null; gridSpacing: number | null; clippedEntities: number; croppedDetails: number; outsideField: number; labelCollisions: number; anchors: { id: string; world: Point; screen: Point }[]; screen?: { numberSize: number; playerDiameter: number; numbersHidden: boolean; crowded: boolean; playerOverlaps: number; deferredLabels: number; details: DiagramDetail[] } };
 const node = (tag: SvgNode["tag"], attrs: SvgNode["attrs"], text?: string, children?: SvgNode[]): SvgNode => ({ tag, attrs, ...(text === undefined ? {} : { text }), ...(children ? { children } : {}) });
@@ -262,8 +262,13 @@ export function drawScene(input: unknown, options: DrawingOptions, heldView?: Pr
         const [a, b, c, d] = segmentControls(geometry, segment).map(p).map(q => `${q.x},${q.y}`);
         return node("path", { ...hit, "data-flex-segment": segment.id, d: segment.kind === "line" ? `M${a} L${d}` : `M${a} C${b} ${c} ${d}` });
       }) : [node("polyline", { points: [p(a.from), p(a.to)].map(q => `${q.x},${q.y}`).join(" "), ...hit })];
+      const focus = geometry && key === options.arrowFocus?.key
+        ? targets.filter(target => options.arrowFocus!.segments.includes(String(target.attrs["data-flex-segment"])))
+          .map(target => node("path", { d: target.attrs.d, fill: "none", stroke: "#79ccff", strokeWidth: 18,
+            strokeOpacity: .42, strokeLinecap: "round", pointerEvents: "none", "data-flex-focus": target.attrs["data-flex-segment"] }))
+        : [];
       overlays.push(node("g", { "data-annotation-id": track.id, ...(appearance && { "data-arrow-appearance": "preview" }),
-        ...(geometry && { "data-flex-path": geometry.nodes.length }) }, undefined, [...targets, ...glyph]));
+        ...(geometry && { "data-flex-path": geometry.nodes.length, "data-flex-options": geometry.options.length }) }, undefined, [...focus, ...targets, ...glyph]));
     } else if (a.kind === "note") {
       const key = `annotation:${track.id}`, at = p(a.position);
       if (profile && !compact) details.push({ id: key, kind: "annotation", text: a.text });

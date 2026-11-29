@@ -41,7 +41,7 @@ export type PathSegment = TacticalPath["segments"][number];
 export type PathOption = TacticalPath["options"][number];
 export type Point = z.infer<typeof pointSchema>;
 
-export function pathIndex(path: TacticalPath) {
+export function pathIndex(path: Pick<TacticalPath, "nodes" | "segments">) {
   const nodes = new Map(path.nodes.map(node => [node.id, node]));
   const incoming = new Map(path.segments.map(segment => [segment.to, segment]));
   const outgoing = new Map(path.nodes.map(node => [node.id, [] as PathSegment[]]));

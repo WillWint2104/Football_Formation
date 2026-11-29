@@ -18,9 +18,10 @@ import { ArrowAppearanceControls } from "./ArrowAppearanceControls";
 import { arrowAppearanceDefaults, arrowAppearanceKey, asArrowPath, type ArrowAppearances } from "@/lib/tactical/arrow-appearance-preview";
 import type { Appearance } from "@/lib/domain/tactical-appearance";
 import { pathSchema } from "@/lib/domain/tactical-path";
-import { flexHandlePosition, flexPointMode, insertFlexPoint, MAX_FLEX_NODES, moveFlexHandle, nearestFlexSegment, removeFlexPoint,
-  setFlexSegmentKind, straightFlexGeometry, translateFlexPath, type FlexGeometry, type FlexHandle, type FlexPaths } from "@/lib/tactical/flex-geometry";
-import { FlexPathControls, FlexPathHandles } from "./FlexPathControls";
+import { addFlexBranch, flexBranchAnchor, flexHandlePosition, flexOptionSegments, flexPointMode, insertFlexPoint, MAX_FLEX_NODES, moveFlexHandle, nearestFlexSegment, removeFlexPoint,
+  removeFlexOption, segmentControls, setFlexSegmentKind, straightFlexGeometry, translateFlexOption, translateFlexPath, type FlexGeometry, type FlexHandle, type FlexPaths } from "@/lib/tactical/flex-geometry";
+import { divide } from "@/lib/tactical/path-geometry";
+import { FlexPathControls, FlexPathHandles, flexPointLabel, type FlexScope } from "./FlexPathControls";
 import { AnimationTimeline } from "./AnimationTimeline";
 import { AnimationProperties } from "./AnimationProperties";
 
@@ -48,7 +49,7 @@ const screenSteps = new Map<string, [number, number]>([
 type EndpointDrag = { kind: "endpoint"; stageId: string; arrowId: string; endpoint: Endpoint; anchor: Point;
   pointerId: number; surface: HTMLDivElement; bounds: DOMRect; time: number; start: Point; view: Projection; before: TacticalScene; moved: boolean };
 type FlexDrag = { kind: "flex"; key: string; pointerId: number; surface: HTMLDivElement; bounds: DOMRect; start: Point;
-  view: Projection; before: TacticalScene; time: number; geometry: FlexGeometry; handle?: FlexHandle; anchor: Point; moved: boolean };
+  view: Projection; before: TacticalScene; time: number; geometry: FlexGeometry; handle?: FlexHandle; option?: string; anchor: Point; moved: boolean };
 type Gesture = EndpointDrag | FlexDrag | { pointerId: number; surface: HTMLDivElement; start: Point; view: Projection; before: TacticalScene; beforePaths?: FlexPaths; ids: string[]; kind: "move" | "pan" | "draw"; from: Point; tool: Tool; moved: boolean; poseStage?: string; poseSeconds?: number };
 const tools: [Tool, string, LucideIcon][] = [
   ["select", "↖ Select", MousePointer2], ["pan", "✥ Pan", Hand],
@@ -77,11 +78,11 @@ function updateFlexPaths(paths: FlexPaths, before: TacticalScene, next: Tactical
 }
 
 /** Production authoring surface uses the same world projection/drawing primitives as saved coaching guides. */
-export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave, canSave, saveLabel, presentation, dirtyBaseline, recoveryWorkspace = false, initialSeconds = 0, appearancePilot = false, flexiblePilot = false }: { initial: TacticalScene; readOnly: boolean; onDirty: (dirty: boolean) => void; onSave: (scene: TacticalScene) => Promise<void>; canSave: boolean; saveLabel: string; presentation?: "coaching"; dirtyBaseline?: TacticalScene; recoveryWorkspace?: boolean; initialSeconds?: number; appearancePilot?: boolean; flexiblePilot?: boolean }) {
+export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave, canSave, saveLabel, presentation, dirtyBaseline, recoveryWorkspace = false, initialSeconds = 0, appearancePilot = false, flexiblePilot = false, branchingPilot = false, initialFlexPaths = {} }: { initial: TacticalScene; readOnly: boolean; onDirty: (dirty: boolean) => void; onSave: (scene: TacticalScene) => Promise<void>; canSave: boolean; saveLabel: string; presentation?: "coaching"; dirtyBaseline?: TacticalScene; recoveryWorkspace?: boolean; initialSeconds?: number; appearancePilot?: boolean; flexiblePilot?: boolean; branchingPilot?: boolean; initialFlexPaths?: FlexPaths }) {
   const readOnly = historical || initial.schemaVersion === "1.1";
   const coaching = presentation === "coaching", [propertiesOpen, setPropertiesOpen] = useState(!coaching);
   const propertiesId = useId();
-  const [history, setHistory] = useState<History<EditorFrame>>(() => ({ past: [], present: { scene: initial, appearances: {}, flexPaths: {} }, future: [] }));
+  const [history, setHistory] = useState<History<EditorFrame>>(() => ({ past: [], present: { scene: initial, appearances: {}, flexPaths: initialFlexPaths }, future: [] }));
   const { scene, appearances, flexPaths } = history.present;
   const [selected, setSelected] = useState<string[]>(() => {
     const arrow = appearancePilot && initial.stages[0]?.tracks.find(track => track.kind === "annotation" && track.annotation.kind === "arrow");
@@ -104,19 +105,33 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
   const appearanceKey = appearancePilot && selectedArrow && previewPose.stage
     ? arrowAppearanceKey(previewPose.stage.id, selectedArrow.id) : undefined;
   const [pathPanel, setPathPanel] = useState<"geometry" | "appearance">("geometry");
-  const [pathSelection, setPathSelection] = useState<{ key: string; node?: string; segment?: string }>();
+  const [pathSelection, setPathSelection] = useState<{ key: string; node?: string; segment?: string; scope?: FlexScope }>();
   const [flexPreview, setFlexPreview] = useState<{ key: string; geometry: FlexGeometry; view: Projection }>();
   const pathKey = flexiblePilot ? appearanceKey : undefined;
   const pathArrow = pathKey && selectedArrow?.annotation.kind === "arrow" ? selectedArrow.annotation : undefined;
   const activeFlex = pathKey ? flexPreview?.key === pathKey ? flexPreview.geometry : flexPaths[pathKey] : undefined;
   const pathGeometry = activeFlex ?? (pathArrow && straightFlexGeometry(pathArrow.from, pathArrow.to));
   const scope = pathSelection?.key === pathKey ? pathSelection : undefined;
-  const pathNode = pathGeometry && (pathGeometry.nodes.find(n => n.id === scope?.node) ?? pathGeometry.nodes[0]);
+  const selectedOption = pathGeometry && pathGeometry.options.find(option => scope?.scope === `option:${option.id}`);
+  const branchScope = selectedOption ? `option:${selectedOption.id}` as const
+    : scope?.scope === "point" || scope?.scope === "segment" ? scope.scope : "path";
+  const pathNode = pathGeometry && (pathGeometry.nodes.find(n => n.id === scope?.node || (!scope?.node && n.id === selectedOption?.terminal))
+    ?? pathGeometry.nodes.find(n => n.id === pathGeometry.root)!);
   const pathEdge = pathGeometry && (pathGeometry.segments.find(s => s.id === scope?.segment)
-    ?? pathGeometry.segments.find(s => s.from === pathNode?.id || s.to === pathNode?.id) ?? pathGeometry.segments[0]);
+    ?? pathGeometry.segments.find(s => selectedOption ? s.to === selectedOption.terminal : s.from === pathNode?.id || s.to === pathNode?.id)
+    ?? pathGeometry.segments[0]);
+  const optionRoutes = branchingPilot && pathGeometry ? flexOptionSegments(pathGeometry) : undefined;
+  const edgeShared = pathEdge && optionRoutes && [...optionRoutes.values()].filter(ids => ids.has(pathEdge.id)).length > 1;
+  const scopeLabel = selectedOption ? selectedOption.label ?? `Option ${pathGeometry!.options.indexOf(selectedOption) + 1}`
+    : branchScope === "point" && pathGeometry && pathNode ? flexPointLabel(pathGeometry, pathNode.id)
+    : branchScope === "segment" ? edgeShared ? "Shared segment" : "Individual segment" : "Entire path";
+  const highlightedSegments = branchScope === "segment" && pathEdge ? [pathEdge.id]
+    : selectedOption ? [...(optionRoutes?.get(selectedOption.id) ?? [])].filter(id =>
+      [...optionRoutes!.values()].filter(route => route.has(id)).length === 1) : undefined;
+  const canStyle = !branchingPilot || branchScope === "path" || (pathGeometry?.options.length ?? 0) < 2;
 
   function changeAppearance(value: Appearance | undefined) {
-    if (appearanceKey === undefined) return;
+    if (appearanceKey === undefined || !canStyle) return;
     const key = appearanceKey;
     setHistory(h => {
       const appearances = { ...h.present.appearances };
@@ -329,8 +344,54 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
     const geometry = insertFlexPoint(pathGeometry, id, t, node, crypto.randomUUID());
     if (commitFlex(pathKey, geometry)) {
       setPathPanel("geometry");
-      setPathSelection({ key: pathKey, node, segment: id });
+      setPathSelection({ key: pathKey, node, segment: id, scope: "point" });
     }
+  }
+
+  function addBranch() {
+    if (!pathKey || !pathGeometry || !pathNode || !pathEdge) return;
+    const view = projection();
+    if (!view) return;
+    const anchor = branchScope === "segment" ? { segment: pathEdge.id, t: .5 } : flexBranchAnchor(pathGeometry, pathNode.id);
+    if (!anchor) return;
+    const approach = "segment" in anchor ? pathGeometry.segments.find(e => e.id === anchor.segment)! : pathEdge;
+    const control = segmentControls(pathGeometry, approach);
+    const start = "segment" in anchor ? divide(control, anchor.t)[0][3] : pathNode.position;
+    const chord = { x: control[3].x - control[0].x, y: control[3].y - control[0].y };
+    const len = Math.hypot(chord.x, chord.y) || 1;
+    const metres = Math.max(grid * 2, Math.min(20, 100 / view.scale));
+    const candidates = [-1, 1].map(side => snapped({
+      x: start.x + metres * (.6 * chord.x + side * chord.y) / len,
+      y: start.y + metres * (.6 * chord.y - side * chord.x) / len,
+    }, view));
+    const boardMargin = (at: Point) => {
+      const p = worldToScreen(at, view);
+      return Math.min(p.x, p.y, view.width - p.x, view.height - p.y);
+    };
+    const at = candidates.sort((a, b) => boardMargin(b) - boardMargin(a))[0];
+    const ids = { junction: crypto.randomUUID(), continuation: crypto.randomUUID(), terminal: crypto.randomUUID(),
+      edge: crypto.randomUUID(), option: crypto.randomUUID() };
+    if (commitFlex(pathKey, addFlexBranch(pathGeometry, anchor, at, ids))) {
+      setPathSelection({ key: pathKey, node: ids.terminal, segment: ids.edge, scope: `option:${ids.option}` });
+      setMessage("Alternative added. Drag or nudge the new destination.");
+      requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>(`[data-flex-id="${ids.terminal}"]`)?.focus({ preventScroll: true }));
+    }
+  }
+
+  function removeOption() {
+    if (!pathKey || !pathGeometry || !selectedOption) return;
+    if (commitFlex(pathKey, removeFlexOption(pathGeometry, selectedOption.id))) {
+      setPathSelection({ key: pathKey, scope: "path" });
+      setMessage("Option removed. Undo restores its route and destination.");
+    }
+  }
+
+  function selectScope(value: FlexScope) {
+    if (!pathKey) return;
+    const option = pathGeometry && pathGeometry.options.find(item => `option:${item.id}` === value);
+    setPathSelection({ key: pathKey, scope: value,
+      node: option?.terminal ?? (value === "point" ? pathNode?.id : undefined),
+      segment: value === "segment" ? pathEdge?.id : undefined });
   }
 
   function insertAtPointer(event: MouseEvent<HTMLDivElement>, view: Projection) {
@@ -342,18 +403,21 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
 
   function selectPathHandle(handle: FlexHandle) {
     if (!pathKey || !pathGeometry) return;
-    if (handle.kind === "node") setPathSelection({ key: pathKey, node: handle.id });
+    if (handle.kind === "node") {
+      const option = branchingPilot && pathGeometry.options.length > 1 && pathGeometry.options.find(o => o.terminal === handle.id);
+      setPathSelection({ key: pathKey, node: handle.id, scope: option ? `option:${option.id}` : "point" });
+    }
     else {
       const edge = pathGeometry.segments.find(segment => segment.id === handle.id);
-      if (edge) setPathSelection({ key: pathKey, node: edge[handle.side], segment: handle.id });
+      if (edge) setPathSelection({ key: pathKey, node: edge[handle.side], segment: handle.id, scope: "segment" });
     }
   }
 
-  function beginFlexDrag(event: PointerEvent<HTMLDivElement>, view: Projection, start: Point, key: string, geometry: FlexGeometry, anchor: Point, handle?: FlexHandle) {
+  function beginFlexDrag(event: PointerEvent<HTMLDivElement>, view: Projection, start: Point, key: string, geometry: FlexGeometry, anchor: Point, handle?: FlexHandle, option?: string) {
     const surface = event.currentTarget;
     surface.setPointerCapture(event.pointerId);
     gesture.current = { kind: "flex", key, pointerId: event.pointerId, surface, bounds: surface.getBoundingClientRect(), start,
-      view, before: scene, time, geometry, handle, anchor, moved: false };
+      view, before: scene, time, geometry, handle, option, anchor, moved: false };
   }
 
   function flexDragGeometry(g: FlexDrag, event: PointerEvent<HTMLDivElement>, view: Projection) {
@@ -364,8 +428,9 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
     const start = screenToWorld(g.start, g.view), end = screenToWorld(point(event), g.view);
     const precise = { x: Number((g.anchor.x + end.x - start.x).toFixed(3)), y: Number((g.anchor.y + end.y - start.y).toFixed(3)) };
     const next = snapped(precise, g.view);
+    const delta = { x: next.x - g.anchor.x, y: next.y - g.anchor.y };
     const geometry = g.handle ? moveFlexHandle(g.geometry, g.handle, next)
-      : translateFlexPath(g.geometry, { x: next.x - g.anchor.x, y: next.y - g.anchor.y });
+      : g.option ? translateFlexOption(g.geometry, g.option, delta) : translateFlexPath(g.geometry, delta);
     if (validFlex(geometry)) return geometry;
   }
 
@@ -437,9 +502,19 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
         ? arrowAppearanceKey(previewPose.stage.id, id.slice(11)) : undefined;
       const geometry = flexiblePilot && key ? flexPaths[key] : undefined;
       if (!readOnly && key && geometry) {
-        const segment = target?.closest("[data-flex-segment]")?.getAttribute("data-flex-segment");
-        if (segment) setPathSelection({ key, segment });
-        beginFlexDrag(event, view, start, key, geometry, geometry.nodes[0].position);
+        const segment = target?.closest("[data-flex-segment]")?.getAttribute("data-flex-segment") ??
+          (branchingPilot ? nearestFlexSegment(geometry, from)?.id : undefined);
+        if (segment && branchingPilot && geometry.options.length > 1) {
+          const owners = [...flexOptionSegments(geometry)].filter(([, route]) => route.has(segment));
+          const option = owners.length === 1 ? geometry.options.find(o => o.id === owners[0][0]) : undefined;
+          setPathSelection({ key, segment, node: option?.terminal, scope: option ? `option:${option.id}` : "segment" });
+          if (option) {
+            const end = geometry.nodes.find(n => n.id === option.terminal)!;
+            beginFlexDrag(event, view, start, key, geometry, end.position, undefined, option.id);
+          }
+          return;
+        } else if (segment) setPathSelection({ key, segment });
+        beginFlexDrag(event, view, start, key, geometry, geometry.nodes.find(n => n.id === geometry.root)!.position);
         return;
       }
       if (id && !readOnly && ids.includes(id)) gesture.current = { pointerId: event.pointerId, surface: event.currentTarget, start, view, before: scene, beforePaths: flexPaths, ids, kind: "move", from, tool, moved: false, ...(animation && stage ? { poseStage: stage.id, poseSeconds: localTime } : {}) };
@@ -607,7 +682,10 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
       event.preventDefault(); const view = projection(); if (!view) return;
       const a = screenToWorld({ x: 0, y: 0 }, view), b = screenToWorld({ x: direction[0], y: direction[1] }, view), step = event.shiftKey ? 5 : snap ? grid : .25;
       const dx = (b.x - a.x) * view.scale * step, dy = (b.y - a.y) * view.scale * step;
-      if (pathKey && activeFlex) commitFlex(pathKey, translateFlexPath(activeFlex, { x: dx, y: dy }));
+      if (pathKey && activeFlex) {
+        if (!branchingPilot || branchScope === "path" || activeFlex.options.length === 1) commitFlex(pathKey, translateFlexPath(activeFlex, { x: dx, y: dy }));
+        else if (selectedOption) commitFlex(pathKey, translateFlexOption(activeFlex, selectedOption.id, { x: dx, y: dy }));
+      }
       else operate(() => moveSelection(scene, selected, dx, dy, animation ? stage?.id : undefined, localTime));
     }
   }
@@ -657,7 +735,7 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
         <span className="editor-spacer" /><button onClick={() => zoom(.8)} aria-label="Zoom out">−</button><button onClick={() => zoom(1.25)} aria-label="Zoom in">+</button><button ref={expandButton} onClick={() => { cancelEndpoint(); setExpanded(!expanded); }}>{expanded ? "Exit board" : "Expand board"}</button></div>
     </div>;
   return <>{flexiblePilot && <div className="editor-heading">
-    <div><h1>Flexible paths</h1><p className="calendar-muted">{scene.context?.kind === "pitch" ? "Football pitch" : "Independent practice"} · {contextArea(scene).length} × {contextArea(scene).width} m</p></div>
+    <div><h1>{branchingPilot ? "Branching paths" : "Flexible paths"}</h1><p className="calendar-muted">{scene.context?.kind === "pitch" ? "Football pitch" : "Independent practice"} · {contextArea(scene).length} × {contextArea(scene).width} m</p></div>
     <p className="c7d-draft-status">Local draft · changes reset on reload</p>
   </div>}<div ref={root} className={`tactical-editor${coaching ? " editor-coaching" : ""}${animation ? " editor-animation" : ""}${expanded ? " editor-expanded" : ""}${recoveryWorkspace ? " recovery-tactical-editor" : ""}`} data-properties-open={propertiesOpen || undefined} tabIndex={0} role={expanded ? "dialog" : "region"} aria-modal={expanded || undefined} aria-label="Tactical diagram editor" onKeyDown={keyboard}>
     {recoveryWorkspace ? <div className="editor-command-strip">{pitchTools}{topbar}</div> : <>{topbar}{pitchTools}</>}
@@ -668,7 +746,7 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
           height: !coaching && !recoveryWorkspace ? canvasHeight ?? 360 : undefined,
           "--editor-available-height": recoveryWorkspace && canvasHeight !== undefined ? `${canvasHeight}px` : undefined,
         } as CSSProperties}>
-        <SceneDiagram scene={endpointPreview?.scene ?? scene} title="Editable tactical diagram" screenMode={coaching || expanded || recoveryWorkspace ? "expanded" : "standard"} options={{ arrowPaths: flexiblePilot ? flexPreview ? { ...flexPaths, [flexPreview.key]: flexPreview.geometry } : flexPaths : undefined, arrowAppearances: appearancePilot ? appearances : undefined, padding, fit, surface: recoveryWorkspace ? "transparent" : undefined, paint: coaching || recoveryWorkspace ? "coaching-light" : undefined, exerciseArea, customArea, camera, rotation, setPieceFocus: focus, seconds: time, poseStageId: animation && !playing ? stage?.id : undefined, gridMetres: showGrid ? grid : undefined, guides, labels: true, paths: animation ? paths : "stage", selectedIds: selected, ghosts: ghostPositions }} interaction={{ down, move, up, cancel, lostCapture: cancel, doubleClick: flexiblePilot ? insertAtPointer : undefined, overlay: arrowHandles, heldView: endpointPreview?.view ?? flexPreview?.view }} />
+        <SceneDiagram scene={endpointPreview?.scene ?? scene} title="Editable tactical diagram" screenMode={coaching || expanded || recoveryWorkspace ? "expanded" : "standard"} options={{ arrowFocus: branchingPilot && pathKey && highlightedSegments ? { key: pathKey, segments: highlightedSegments } : undefined, arrowPaths: flexiblePilot ? flexPreview ? { ...flexPaths, [flexPreview.key]: flexPreview.geometry } : flexPaths : undefined, arrowAppearances: appearancePilot ? appearances : undefined, padding, fit, surface: recoveryWorkspace ? "transparent" : undefined, paint: coaching || recoveryWorkspace ? "coaching-light" : undefined, exerciseArea, customArea, camera, rotation, setPieceFocus: focus, seconds: time, poseStageId: animation && !playing ? stage?.id : undefined, gridMetres: showGrid ? grid : undefined, guides, labels: true, paths: animation ? paths : "stage", selectedIds: selected, ghosts: ghostPositions }} interaction={{ down, move, up, cancel, lostCapture: cancel, doubleClick: flexiblePilot ? insertAtPointer : undefined, overlay: arrowHandles, heldView: endpointPreview?.view ?? flexPreview?.view }} />
       </div>
       <div className="editor-status"><span>{animation ? `${framing}${camera ? " · manual" : ""}` : "Blue / red · yellow neutral"}</span><span>→ Pass · ⇢ Run · Press · ↝ Rotation</span><span>{scene.entities.length} objects · {selected.length} selected · {Math.round((camera?.zoom ?? 1) * 100)}% · {rotation}°</span></div>
       {animation && <AnimationTimeline scene={scene} selected={stage?.id ?? ""} seconds={time} playing={playing} speed={speed} disabled={readOnly} onSeek={seek} onStage={(id) => { const r = stageRanges(scene).find((s) => s.stage.id === id)!; seek(r.start, false); selectStage(id); }} onPlay={() => { if (playing) setPlaying(false); else { cancelEndpoint(); clearAnnotationSelection(); clock.current = time >= duration ? 0 : time; setSeconds(clock.current); setPlaying(true); } }} onRestart={() => seek(0)} onSpeed={setSpeed} onAdd={() => { try { cancelEndpoint(); const next = appendStage(scene); edit(next); const r = stageRanges(next).at(-1)!; selectStage(r.stage.id); clock.current = r.start; setSeconds(r.start); } catch { setMessage("Stage limit reached."); } }} />}
@@ -681,16 +759,22 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
         <button type="button" aria-pressed={pathPanel === "geometry"} onClick={() => setPathPanel("geometry")}>Geometry</button>
         <button type="button" aria-pressed={pathPanel === "appearance"} onClick={() => setPathPanel("appearance")}>Appearance</button>
       </div>}
-      {appearanceKey && (!pathKey || pathPanel === "appearance") && selectedArrow?.annotation.kind === "arrow" &&
+      {appearanceKey && (!pathKey || pathPanel === "appearance") && canStyle && selectedArrow?.annotation.kind === "arrow" &&
         <ArrowAppearanceControls key={appearanceKey} appearance={appearances[appearanceKey]} defaults={arrowAppearanceDefaults(selectedArrow.annotation.movement)} onChange={changeAppearance} />}
+      {pathKey && pathPanel === "appearance" && !canStyle && <section aria-label="Selected scope appearance">
+        <p className="flex-scope-label">{scopeLabel}</p>
+        <p className="calendar-muted">Option styling is read-only in this pilot.</p>
+        <button type="button" onClick={() => selectScope("path")}>Edit entire path appearance</button>
+      </section>}
       {pathKey && pathGeometry && pathNode && pathEdge && pathPanel === "geometry" && <FlexPathControls
         path={pathGeometry} node={pathNode} edge={pathEdge}
-        onPoint={node => setPathSelection({ key: pathKey, node })}
-        onSegment={segment => setPathSelection({ key: pathKey, node: pathNode.id, segment })}
+        onPoint={node => selectPathHandle({ kind: "node", id: node })}
+        onSegment={segment => setPathSelection({ key: pathKey, node: pathNode.id, segment, scope: "segment" })}
         onAdd={() => insertInSegment(pathEdge.id, .5)}
         onMode={mode => commitFlex(pathKey, flexPointMode(pathGeometry, pathNode.id, mode))}
         onRemove={() => { if (commitFlex(pathKey, removeFlexPoint(pathGeometry, pathNode.id))) setPathSelection(undefined); }}
-        onKind={kind => commitFlex(pathKey, setFlexSegmentKind(pathGeometry, pathEdge.id, kind))} />}
+        onKind={kind => commitFlex(pathKey, setFlexSegmentKind(pathGeometry, pathEdge.id, kind))}
+        branching={branchingPilot ? { scope: branchScope, scopeLabel, onScope: selectScope, onBranch: addBranch, onDeleteOption: removeOption } : undefined} />}
       {recoveryWorkspace && (!pathKey || pathPanel === "geometry" && !activeFlex) && <EditorProperties scene={scene} selected={selected} mutate={mutate} edit={edit} onFrame={() => frame("context")} animation={animation} stageId={animation ? stage?.id : undefined} collapseField />}
       {animation && (recoveryWorkspace
         ? <details ref={stageSettings} className="recovery-board-option"><summary>Stage settings</summary><div><AnimationProperties scene={scene} stageId={stage?.id ?? ""} selected={selected} seconds={time} onSeekPose={(value) => seek(value, false)} operate={operate} /></div></details>

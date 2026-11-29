@@ -2,6 +2,8 @@
 
 import { tacticalSceneSchema } from "@/lib/domain/tactical-scene";
 import { editorExamples } from "@/lib/tactical/editor-examples";
+import Link from "next/link";
+import { nestedBranchFixture } from "@/lib/tactical/branching-fixtures";
 import { TacticalEditor } from "./TacticalEditor";
 
 const sample = editorExamples.find(example => example.id === "rondo")!.scene;
@@ -23,13 +25,18 @@ const scene = tacticalSceneSchema.parse({
 const ignoreDraftStatus = () => {};
 const ignoreSave = async () => {};
 
-export function C7dAppearancePilot({ flexible = false }: { flexible?: boolean }) {
-  return <div className="calendar-workspace editor-workspace recovery-editor-workspace c7d-pilot">
+export function C7dAppearancePilot({ flexible = false, branching = false, decisions = false }: { flexible?: boolean; branching?: boolean; decisions?: boolean }) {
+  const fixture = branching && decisions ? nestedBranchFixture() : undefined;
+  return <div className={`calendar-workspace editor-workspace recovery-editor-workspace c7d-pilot${branching ? " branch-pilot" : ""}`}>
     {!flexible && <div className="editor-heading">
       <div><h1>Arrow appearance</h1><p className="calendar-muted">Passing and support · 28 × 18 m</p></div>
       <p className="c7d-draft-status">Local draft · changes reset on reload</p>
     </div>}
-    <TacticalEditor initial={scene} appearancePilot flexiblePilot={flexible} recoveryWorkspace readOnly={false}
+    {branching && <nav className="branch-fixture-nav" aria-label="Branching examples">
+      <Link href="/c7f-branching-path" aria-current={decisions ? undefined : "page"}>Practice · add a branch</Link>
+      <Link href="/c7f-branching-path?fixture=decisions" aria-current={decisions ? "page" : undefined}>Full pitch · three options</Link>
+    </nav>}
+    <TacticalEditor key={String(decisions)} initial={fixture?.scene ?? scene} initialFlexPaths={fixture?.paths} appearancePilot flexiblePilot={flexible} branchingPilot={branching} recoveryWorkspace readOnly={false}
       onDirty={ignoreDraftStatus} onSave={ignoreSave} saveLabel="Save diagram" canSave={false} />
   </div>;
 }
