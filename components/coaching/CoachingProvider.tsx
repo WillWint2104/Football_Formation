@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { usePathname } from "next/navigation";
 import { CalendarApiError, loadCalendar, loadOrganizations, saveCalendar, type CalendarSnapshot, type Organization } from "@/lib/calendar/client";
 import { domainBundleSchema, type DomainBundle } from "@/lib/domain/validation";
+import { containsReadOnlyScenes, READ_ONLY_SCENE_MESSAGE } from "@/lib/domain/tactical-scene";
 import { coachingSample } from "@/lib/coaching/sample";
 
 type Workspace = {
@@ -15,6 +16,11 @@ type Workspace = {
   externalSave: (base: CalendarSnapshot, operation: () => Promise<void>) => Promise<void>;
 };
 const Context = createContext<Workspace | null>(null);
+
+function rejectedSnapshot(): CalendarSnapshot {
+  return { version: 0, bundle: { format: "football-formation-domain", schemaVersion: "1.0", organizationId: "unavailable",
+    teams: [], coaches: [], events: [], sessions: [], templates: [], exercises: [], scenes: [], documents: [] } };
+}
 
 /** Keep one validated graph across coaching routes; sample memory is never a persistence substitute. */
 export function CoachingProvider({ children }: { children: ReactNode }) {
@@ -52,9 +58,12 @@ export function CoachingProvider({ children }: { children: ReactNode }) {
         const loaded = await loadCalendar(choices[0].id);
         if (token !== generation.current) return;
         current.current = loaded; setSnapshot(loaded); setMode("saved"); setScope((s) => s + 1);
-        setMessage(`Loaded saved organisation snapshot v${loaded.version}.`);
+        setMessage(containsReadOnlyScenes(loaded.bundle.scenes) ? READ_ONLY_SCENE_MESSAGE : `Loaded saved organisation snapshot v${loaded.version}.`);
       } catch (error) {
-        if (token === generation.current) setMessage(error instanceof CalendarApiError ? error.message : "Saved records could not be validated. Showing sample data.");
+        if (token === generation.current) {
+          if (error instanceof CalendarApiError && error.status === 422) { replace(rejectedSnapshot()); setMode("saved"); setBlocked(true); }
+          setMessage(error instanceof CalendarApiError ? error.message : "Saved records could not be validated. Showing sample data.");
+        }
       } finally { if (token === generation.current) setLoading(false); }
     })();
   }, [active]);
@@ -77,9 +86,12 @@ export function CoachingProvider({ children }: { children: ReactNode }) {
       const loaded = await loadCalendar(chosen);
       if (token !== generation.current) return;
       replace(loaded); setMode("saved"); setScope((s) => s + 1);
-      setMessage(`Loaded saved organisation snapshot v${loaded.version}.`);
+      setMessage(containsReadOnlyScenes(loaded.bundle.scenes) ? READ_ONLY_SCENE_MESSAGE : `Loaded saved organisation snapshot v${loaded.version}.`);
     } catch (error) {
-      if (token === generation.current) setMessage(error instanceof CalendarApiError ? error.message : "Saved records could not be validated.");
+      if (token === generation.current) {
+        if (error instanceof CalendarApiError && error.status === 422) { replace(rejectedSnapshot()); setMode("saved"); setBlocked(true); }
+        setMessage(error instanceof CalendarApiError ? error.message : "Saved records could not be validated.");
+      }
     } finally { if (token === generation.current) setLoading(false); }
   }
 
@@ -88,6 +100,7 @@ export function CoachingProvider({ children }: { children: ReactNode }) {
     if (loading || blocked || lock.current) throw new Error("Reload or finish the current operation before saving");
     if (base !== current.current) throw new Error("Records changed since this editor opened. Reopen before saving.");
     const next = domainBundleSchema.parse(bundle);
+    if (containsReadOnlyScenes(base.bundle.scenes) || containsReadOnlyScenes(next.scenes)) throw new Error(READ_ONLY_SCENE_MESSAGE);
     if (next.organizationId !== base.bundle.organizationId) throw new Error("Organisation mismatch");
     lock.current = true; setBusy(true);
     try {
@@ -109,13 +122,14 @@ export function CoachingProvider({ children }: { children: ReactNode }) {
   }
   /** Serialize server-side attachment saves with ordinary edits, then read back the validated graph. */
   async function externalSave(base: CalendarSnapshot, operation: () => Promise<void>) {
+    if (containsReadOnlyScenes(base.bundle.scenes)) throw new Error(READ_ONLY_SCENE_MESSAGE);
     if (mode !== "saved" || loading || blocked || lock.current || base !== current.current) throw new Error("Reload saved records before uploading");
     lock.current = true; setBusy(true);
     try {
       await operation();
       const loaded = await loadCalendar(base.bundle.organizationId);
       if (loaded.version <= base.version) throw new Error("Attachment readback did not advance; reload saved records");
-      replace(loaded); setMessage(`Loaded saved organisation snapshot v${loaded.version}.`);
+      replace(loaded); setMessage(containsReadOnlyScenes(loaded.bundle.scenes) ? READ_ONLY_SCENE_MESSAGE : `Loaded saved organisation snapshot v${loaded.version}.`);
     } catch (error) {
       setBlocked(true); setMessage("Attachment save could not be confirmed. Reload saved records before retrying.");
       if (error instanceof CalendarApiError && [401, 404].includes(error.status)) {
@@ -124,7 +138,7 @@ export function CoachingProvider({ children }: { children: ReactNode }) {
       throw error;
     } finally { lock.current = false; setBusy(false); }
   }
-  return <Context.Provider value={{ snapshot, mode, scope, loading, busy, blocked, message, organizations, organization, dirty, markDirty, reload, commit, externalSave }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ snapshot, mode, scope, loading, busy, blocked: blocked || containsReadOnlyScenes(snapshot.bundle.scenes), message, organizations, organization, dirty, markDirty, reload, commit, externalSave }}>{children}</Context.Provider>;
 }
 
 /** Consume the shared authenticated/sample workspace without exposing server credentials. */

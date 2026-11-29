@@ -29,6 +29,7 @@ export function SessionViewer({ reference }: { reference: SessionViewReference |
 
   const bundle = snapshot.bundle;
   const canShowBundle = mode === "saved" || !organization;
+  const showLoadMessage = mode !== "saved" || (blocked && bundle.organizationId !== organization);
   const exact = !loading && reference && canShowBundle ? resolveSessionView(bundle, reference) : null;
   if (reference && exact) {
     const backHref = withActivityView(withLibraryFilters(sessionPreviewHref(exact.session, exact.booking), reference.search, reference.kind), reference.selection);
@@ -41,7 +42,7 @@ export function SessionViewer({ reference }: { reference: SessionViewReference |
     <section className="viewer-unavailable">
       <h1>{!reference ? "Invalid session reference" : loading ? "Opening saved session…" : "Saved session unavailable"}</h1>
       {reference && (loading ? <p role="status">Loading the requested organisation and session revision.</p> :
-        <><p role="status">The requested session, booking or saved diagram could not be verified. {mode !== "saved" && message}</p>
+        <><p role="status">The requested session, booking or saved diagram could not be verified. {showLoadMessage && message}</p>
           {membership && <button className="viewer-button" type="button" onClick={() => void reload(membership.id)}>Load {membership.name}</button>}</>)}
     </section>
   </div>;

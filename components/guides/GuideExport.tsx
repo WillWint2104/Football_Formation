@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useCoaching } from "@/components/coaching/CoachingProvider";
 import { generateGuidePdf, downloadPdf } from "@/lib/documents/client";
+import { containsReadOnlyScenes } from "@/lib/domain/tactical-scene";
 import type { GuideReference } from "@/lib/documents/contracts";
 import { documentTemplateSchema, exportBookingLabel, type DocumentTemplate } from "@/lib/documents/design-contracts";
 
@@ -28,7 +29,7 @@ export function GuideExport({ reference }: { reference: GuideReference }) {
     }}>Generate illustrated PDF</button>
     {mode !== "saved" && <p className="coaching-notice">Sign in to a configured organisation to generate and save private coaching PDFs.</p>}
     <ul className="guide-export-list">{documents.map((doc, index) => <li key={`${doc.id}:${doc.revision}`}><div><strong>{doc.filename}</strong><small>Session revision {reference.revision} · {(doc.byteLength / 1024).toFixed(1)} KiB · {doc.state}</small><small>{exportBookingLabel(doc.filename)}</small></div>
-      <button disabled={mode !== "saved" || doc.state !== "ready" || busy || blocked || downloading} onClick={async () => {
+      <button disabled={mode !== "saved" || doc.state !== "ready" || busy || (blocked && !containsReadOnlyScenes(snapshot.bundle.scenes)) || downloading} onClick={async () => {
         setError(""); setDownloading(true);
         try { await downloadPdf(snapshot.bundle.organizationId, reference, doc); setMessage("Download requested through authorised access."); }
         catch (failure) { setError(failure instanceof Error ? failure.message : "Download unavailable"); }

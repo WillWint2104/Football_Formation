@@ -4,7 +4,7 @@ import { idSchema, revisionRefSchema } from "./common";
 import { documentSchema } from "./document";
 import { coachSchema, teamSchema } from "./people";
 import { exerciseSchema, sessionSchema, templateSchema } from "./session";
-import { tacticalSceneSchema } from "./tactical-scene";
+import { sceneCollectionSchema } from "./tactical-scene";
 
 type Ref = z.infer<typeof revisionRefSchema>;
 /** Key a pinned revision without colliding with another logical record. */
@@ -26,7 +26,7 @@ export const domainBundleSchema = z
     sessions: z.array(sessionSchema),
     templates: z.array(templateSchema),
     exercises: z.array(exerciseSchema),
-    scenes: z.array(tacticalSceneSchema),
+    scenes: sceneCollectionSchema,
     documents: z.array(documentSchema),
   })
   .superRefine((bundle, ctx) => {

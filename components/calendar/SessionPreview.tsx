@@ -16,6 +16,7 @@ import { withCalendar, type CalendarReturn } from "@/lib/coaching/calendar-retur
 type Props = {
   bundle: DomainBundle; event: CalendarEvent | undefined; demo: boolean;
   onClose: () => void; onSchedule: () => void; disabled: boolean;
+  previewDisabled?: boolean;
   onBrowse: () => void; onCopy?: () => void; context?: CalendarReturn; focusOnOpen?: boolean; inlineFixture?: boolean;
 };
 
@@ -26,7 +27,7 @@ export function SessionPreview(props: Props) {
   return <SelectedPreview key={`${event.organizationId}:${event.id}:${event.revision}:${event.session?.id}:${event.session?.revision}`} {...props} event={event} />;
 }
 
-function SelectedPreview({ bundle, event, demo, onClose, onSchedule, disabled, onBrowse, onCopy, context, focusOnOpen = true, inlineFixture = false }: Props & { event: CalendarEvent }) {
+function SelectedPreview({ bundle, event, demo, onClose, onSchedule, disabled, previewDisabled = disabled, onBrowse, onCopy, context, focusOnOpen = true, inlineFixture = false }: Props & { event: CalendarEvent }) {
   const { session, problem, diagrams } = inspectBooking(bundle, event);
   const [diagramKey, setDiagramKey] = useState(diagrams[0]?.key ?? "");
   const current = diagrams.find(d => d.key === diagramKey);
@@ -42,7 +43,7 @@ function SelectedPreview({ bundle, event, demo, onClose, onSchedule, disabled, o
   const activities = session?.content.activities ?? [];
   const diagramActivities = activities.filter(a => a.content.diagrams.length);
   const emphasis = current?.activity ?? activities[0];
-  const bookingActions = <div className="programme-secondary-actions"><button onClick={onSchedule} disabled={disabled || event.status === "cancelled"}>Edit Booking</button>{session && onCopy && <button onClick={onCopy} disabled={disabled}>Schedule Another Copy</button>}<button onClick={onBrowse} disabled={disabled}>Browse Session Library</button></div>;
+  const bookingActions = <div className="programme-secondary-actions"><button onClick={onSchedule} disabled={disabled || event.status === "cancelled"}>Edit Booking</button>{session && onCopy && <button onClick={onCopy} disabled={disabled}>Schedule Another Copy</button>}<button onClick={onBrowse} disabled={previewDisabled}>Browse Session Library</button></div>;
   return <aside className={`calendar-preview programme-inspector booking-preview${fixture ? " programme-fixture-inspector" : ""}`} aria-label="Session preview"
     onKeyDown={e => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onClose(); } }}>
     <header className="booking-preview-heading">
@@ -79,12 +80,12 @@ function SelectedPreview({ bundle, event, demo, onClose, onSchedule, disabled, o
           <div className="booking-preview-section-heading">
             <h3 ref={diagramHeading} tabIndex={-1}>Tactical diagram</h3>
             <div className="booking-preview-tools">
-              {diagramActivities.length > 1 && <select aria-label="Diagram activity" value={current?.activity.id ?? ""} disabled={disabled}
+              {diagramActivities.length > 1 && <select aria-label="Diagram activity" value={current?.activity.id ?? ""} disabled={previewDisabled}
               onChange={e => setDiagramKey(diagrams.find(d => d.activity.id === e.target.value)!.key)}>
               {diagramActivities.map(activity => <option key={activity.id} value={activity.id}>{activity.content.title}</option>)}
             </select>}
               {current && <div role="group" aria-label="Saved diagrams">{diagrams.filter(d => d.activity.id === current.activity.id).map(d =>
-                <button key={d.key} disabled={disabled} aria-pressed={diagramKey === d.key}
+                <button key={d.key} disabled={previewDisabled} aria-pressed={diagramKey === d.key}
                   aria-label={"Diagram " + (d.diagramIndex + 1) + " · r" + d.pin.scene.revision}
                   onClick={() => setDiagramKey(d.key)}>{d.diagramIndex + 1}</button>)}</div>}
             </div>
@@ -108,7 +109,7 @@ function SelectedPreview({ bundle, event, demo, onClose, onSchedule, disabled, o
         {session && <section className="booking-preview-objective" aria-label="Session objective"><Target size={16} aria-hidden="true" /><p>{session.content.objective ?? "Coaching content has not been added."}</p></section>}
         <section className="booking-preview-plan"><div className="booking-preview-section-heading"><h3>Activity sequence</h3><span>{activities.length} activities</span></div>
           {activities.length ? <ol className="calendar-activities">{activities.map((activity,i) => <li key={activity.id} data-activity={activity.id} title={activity.role.replaceAll("-"," ")} className={current?.activity.id === activity.id ? "programme-inspector-current-activity" : undefined}>
-            <span>{i+1}</span><div>{activity.content.diagrams.length ? <button className="programme-activity-diagram" disabled={disabled} aria-label={`Show diagram for ${activity.content.title}`} onClick={() => { setDiagramKey(diagrams.find(d => d.activity.id === activity.id)!.key); reading.current?.scrollTo({top:0}); diagramHeading.current?.focus({preventScroll:true}); }}>{activity.content.title}</button> : activity.content.title}<small>{activity.role.replaceAll("-"," ")}</small></div>
+            <span>{i+1}</span><div>{activity.content.diagrams.length ? <button className="programme-activity-diagram" disabled={previewDisabled} aria-label={`Show diagram for ${activity.content.title}`} onClick={() => { setDiagramKey(diagrams.find(d => d.activity.id === activity.id)!.key); reading.current?.scrollTo({top:0}); diagramHeading.current?.focus({preventScroll:true}); }}>{activity.content.title}</button> : activity.content.title}<small>{activity.role.replaceAll("-"," ")}</small></div>
             <strong>{activity.durationMinutes ?? "TBC"}{activity.durationMinutes !== null && "m"}</strong></li>)}</ol> : <p className="calendar-muted">No activities yet. Open the session editor to add structured coaching activities.</p>}
         </section>
 

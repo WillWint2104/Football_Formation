@@ -7,6 +7,7 @@ import {
   serializeDomain,
   type DomainBundle,
 } from "../../domain/validation";
+import { containsReadOnlyScenes, READ_ONLY_SCENE_MESSAGE, unsupportedSceneVersion } from "../../domain/tactical-scene";
 import { PersistenceError } from "../errors";
 
 export const versionSchema = z
@@ -25,11 +26,18 @@ export function decodeSavedSnapshot(
   value: unknown,
   organizationId: string,
 ): SavedSnapshot {
+  if (value && typeof value === "object" && "bundle" in value && value.bundle && typeof value.bundle === "object" &&
+      "organizationId" in value.bundle && value.bundle.organizationId === organizationId && "scenes" in value.bundle &&
+      unsupportedSceneVersion(value.bundle.scenes)) throw new PersistenceError(422, "Saved organisation uses an unsupported TacticalScene version");
   const parsed = snapshotSchema.safeParse(value);
   if (!parsed.success || parsed.data.bundle.organizationId !== organizationId)
     throw new PersistenceError(503, "Invalid saved organization");
   return parsed.data;
 }
+export function requireWritableSnapshot(bundle: DomainBundle) {
+  if (containsReadOnlyScenes(bundle.scenes)) throw new PersistenceError(409, READ_ONLY_SCENE_MESSAGE);
+}
+
 export interface CoachingStore {
   load(organizationId: string): Promise<SavedSnapshot>;
   save(
@@ -115,6 +123,7 @@ export class SupabaseCoachingStore implements CoachingStore {
     z.uuid().parse(actor);
     versionSchema.parse(expectedVersion);
     const validated = domainBundleSchema.parse(bundle);
+    requireWritableSnapshot(validated);
     if (validated.organizationId !== organizationId)
       throw new PersistenceError(400, "Organization mismatch");
     try {

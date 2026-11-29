@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { containsReadOnlyScenes, READ_ONLY_SCENE_MESSAGE } from "../domain/tactical-scene";
 import type { TacticalScene } from "../domain/tactical-scene";
 import { prepareScene, sceneDuration } from "../tactical/evaluate";
 import { attachmentCandidate, sameDocument } from "./attachments";
@@ -41,6 +42,7 @@ export async function exactSnapshot(repository: CompanionRepository, expected: L
   return s;
 }
 export async function beginLocalAuthoring(origin: RecoveredCompanion, document: DesignerDocument, activityId: string, index: number | null, confirmedSize?: { length: number; width: number }) {
+  if (origin.package.schemaVersion !== "1.0") throw new Error(READ_ONLY_SCENE_MESSAGE);
   const pkg = attachmentCandidate(document, origin.package), activity = pkg.document.session.activities.find((a) => a.id === activityId);
   if (!activity) throw new Error("The selected activity no longer exists.");
   if (index !== null && (!Number.isInteger(index) || !activity.diagrams[index])) throw new Error("The selected attachment no longer exists.");
@@ -82,6 +84,7 @@ export async function verifyLocalCandidate(repository: CompanionRepository, cont
 }
 /** Candidate saves retain the complete source and all prior native revisions; no attachment changes. */
 export function candidatePackage(base: SessionPackage, previous: SessionPackage | null, context: LocalAuthoringContext, scene: TacticalScene): SessionPackage {
+  if (base.schemaVersion !== "1.0" || previous?.schemaVersion === "1.1" || containsReadOnlyScenes([scene])) throw new Error(READ_ONLY_SCENE_MESSAGE);
   if (scene.id !== context.sceneId || scene.organizationId !== context.namespace) throw new Error("The editor scene identity or namespace changed.");
   const revisions = previous?.scenes.filter((s) => s.id === context.sceneId) ?? [];
   const next = { ...structuredClone(scene), revision: revisions.length + 1 };

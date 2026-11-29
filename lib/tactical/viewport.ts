@@ -1,3 +1,4 @@
+import { pathBounds } from "./path-geometry";
 import { areaSchema, type TacticalScene, type TrainingArea, type TacticalEntity } from "../domain/tactical-scene";
 import { prepareScene, type Point } from "./evaluate";
 import { contextArea } from "./context";
@@ -35,7 +36,10 @@ export function contentBounds(scene: TacticalScene, exerciseArea?: TrainingArea)
     if (track.kind !== "annotation") points.push(...track.keyframes.map((frame) => frame.position));
     else if (track.annotation.kind === "area") addArea(track.annotation.area);
     else if (track.annotation.kind === "note") points.push(track.annotation.position);
-    else points.push(track.annotation.from, track.annotation.to);
+    else if (track.annotation.kind === "path") {
+      const b = pathBounds(track.annotation);
+      points.push({ x: b.minX, y: b.minY }, { x: b.maxX, y: b.maxY });
+    } else points.push(track.annotation.from, track.annotation.to);
   }
   if (!points.length) return { minX: 0, minY: 0, maxX: scene.field.length, maxY: scene.field.width };
   const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };

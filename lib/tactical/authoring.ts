@@ -24,7 +24,9 @@ export function moveObjects(source: TacticalScene, selected: string[], dx: numbe
     else if ((stageId ? s.id === stageId : index === 0) && selected.includes(`annotation:${t.id}`)) {
       const a = t.annotation;
       if (a.kind === "arrow") { a.from = move(a.from); a.to = move(a.to); }
-      else if (a.kind === "area") a.area.origin = move(a.area.origin); else a.position = move(a.position);
+      else if (a.kind === "area") a.area.origin = move(a.area.origin);
+      else if (a.kind === "path") a.nodes.forEach(node => { node.position = move(node.position); });
+      else a.position = move(a.position);
     }
   }));
   return prepareScene(scene);

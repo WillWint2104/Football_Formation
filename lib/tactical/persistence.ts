@@ -4,7 +4,7 @@ import { reviseSession, reviseExercise, reviseTemplate } from "../coaching/sessi
 import { latestEvents } from "../calendar/schedule";
 import { prepareScene, sceneDuration } from "./evaluate";
 import { contextArea } from "./context";
-import type { TacticalScene } from "../domain/tactical-scene";
+import { containsReadOnlyScenes, READ_ONLY_SCENE_MESSAGE, type TacticalScene } from "../domain/tactical-scene";
 
 export type DiagramTarget = { kind: "session" | "exercise" | "template"; id: string; revision: number; activity?: string; event?: string; booking?: number; diagram: number | null };
 /** Construct an exact target URL; a missing diagram index explicitly means creating a new diagram. */
@@ -32,11 +32,12 @@ export function resolveDiagramTarget(bundle: DomainBundle, target: DiagramTarget
   if (target.diagram !== null && !pin) throw new Error("Requested diagram reference is unavailable");
   const scene = pin ? bundle.scenes.find((s) => s.id === pin.scene.id && s.revision === pin.scene.revision) : undefined;
   if (pin && !scene) throw new Error("Exact scene revision is unavailable");
-  return { content, scene, readOnly, title: content.title };
+  return { content, scene, readOnly: readOnly || containsReadOnlyScenes(bundle.scenes), title: content.title };
 }
 /** Atomically append scene and owner revisions; only the selected activity/exercise and booking get a new pin. */
 export function saveDiagram(input: DomainBundle, target: DiagramTarget, draft: TacticalScene, representativeSeconds?: number): { bundle: DomainBundle; target: DiagramTarget; scene: TacticalScene } {
   const bundle = domainBundleSchema.parse(input), resolved = resolveDiagramTarget(bundle, target);
+  if (draft.schemaVersion !== "1.0" || containsReadOnlyScenes(bundle.scenes)) throw new Error(READ_ONLY_SCENE_MESSAGE);
   if (resolved.readOnly) throw new Error("Open the current saved owner revision before editing");
   const parsed = prepareScene(draft);
   const previousTime = target.diagram === null ? 0 : resolved.content.diagrams[target.diagram].representativeSeconds;

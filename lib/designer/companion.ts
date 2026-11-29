@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { READ_ONLY_SCENE_MESSAGE } from "../domain/tactical-scene";
 import { idSchema } from "../domain/common";
 import { decodeDraft } from "./drafts";
 import type { DesignerDocument } from "./contract";
@@ -6,7 +7,7 @@ import { parseSessionPackageJson, serializeSessionPackageJson, SESSION_PACKAGE_L
 
 /** Repository budgets are separate from, and do not relax, the portable package contract. */
 export const COMPANION_LIMITS = Object.freeze({ documents: 16, snapshots: 2, bytes: 64 * 1024 * 1024 });
-export type CompanionError = { code: "invalid_package" | "invalid_record" | "invalid_target" | "conflict" | "quota" | "unavailable" | "interrupted"; message: string; diagnostics?: PackageDiagnostic[] };
+export type CompanionError = { code: "read_only" | "invalid_package" | "invalid_record" | "invalid_target" | "conflict" | "quota" | "unavailable" | "interrupted"; message: string; diagnostics?: PackageDiagnostic[] };
 export type CompanionResult<T> = { ok: true; value: T } | { ok: false; error: CompanionError };
 export class CompanionStorageError extends Error {
   constructor(public code: CompanionError["code"], message: string) { super(message); }
@@ -123,6 +124,7 @@ export class CompanionRepository {
     try {
       const pkg = parseSessionPackageJson(serialized.value);
       if (!pkg.ok) return fail("invalid_package", "The serialized package could not be validated.", pkg.diagnostics);
+      if (pkg.value.schemaVersion === "1.1") return fail("read_only", READ_ONLY_SCENE_MESSAGE);
       const documentId = id ?? (this.options.newId ?? (() => crypto.randomUUID()))();
       if (!target(documentId)) return fail("invalid_target", "Local document identity allocation failed; no save was attempted.");
       const observed = id === null ? undefined : await this.storage.transact("readonly", (records) => ({ value: find(records, documentId) }));
@@ -138,6 +140,7 @@ export class CompanionRepository {
         for (const rawSnapshot of retained.snapshots) {
           const old = parseSessionPackageJson(snapshotSchema.parse(rawSnapshot).packageJson);
           if (!old.ok) return fail("invalid_record", "A retained snapshot became invalid. Reopen for explicit recovery.");
+          if (old.value.schemaVersion === "1.1") return fail("read_only", READ_ONLY_SCENE_MESSAGE);
           for (const scene of old.value.scenes) {
             const incoming = pkg.value.scenes.find((s) => s.organizationId === scene.organizationId && s.id === scene.id && s.revision === scene.revision);
             if (incoming && JSON.stringify(ordered(incoming)) !== JSON.stringify(ordered(scene)))

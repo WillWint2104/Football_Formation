@@ -38,7 +38,7 @@ export function EditorProperties({ scene, selected, mutate, edit, onFrame, stage
     </section>}
     {annotation?.kind === "arrow" && track && stage && <ArrowProperties key={JSON.stringify([stage.id, track.id])}
       arrow={annotation} apply={(change) => edit(reviseArrow(scene, stage.id, track.id, change))} />}
-    {annotation && annotation.kind !== "arrow" && track && <section key={JSON.stringify(annotation)}><p className="calendar-eyebrow">Selected overlay</p><h2>{annotation.kind === "area" ? "Training zone" : "Coaching note"}</h2>
+    {(annotation?.kind === "area" || annotation?.kind === "note") && track && <section key={JSON.stringify(annotation)}><p className="calendar-eyebrow">Selected overlay</p><h2>{annotation.kind === "area" ? "Training zone" : "Coaching note"}</h2>
       <form onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); mutate((draft) => {
         const item = draft.stages.find((s) => s.id === stage?.id)?.tracks.find((t) => t.id === track.id); if (item?.kind !== "annotation") return; const a = item.annotation;
         if (a.kind === "area") { a.area = { origin: { x: numeric(data, "x"), y: numeric(data, "y") }, length: numeric(data, "length"), width: numeric(data, "width") }; a.label = String(data.get("text")); }

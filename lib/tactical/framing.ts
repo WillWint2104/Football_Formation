@@ -1,3 +1,4 @@
+import { pathBounds } from "./path-geometry";
 import type { TacticalScene, TrainingArea } from "../domain/tactical-scene";
 import { stageStart } from "./animation";
 import { contextArea } from "./context";
@@ -8,6 +9,10 @@ import { equipmentFootprint } from "./viewport";
 export type ActionFrame = { area: TrainingArea; entityIds: string[]; points: Point[] };
 function annotationPoints(track: AnnotationTrack): Point[] {
   const a = track.annotation;
+  if (a.kind === "path") {
+    const b = pathBounds(a);
+    return [{ x: b.minX, y: b.minY }, { x: b.maxX, y: b.maxY }];
+  }
   return a.kind === "note" ? [a.position] : a.kind === "arrow" ? [a.from, a.to]
     : [a.area.origin, { x: a.area.origin.x + a.area.length, y: a.area.origin.y + a.area.width }];
 }
