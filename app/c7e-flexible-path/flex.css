@@ -1,0 +1,52 @@
+@media screen {
+  .flex-panel-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding-block: 10px 4px;
+  }
+  .flex-panel-switch button {
+    margin: 0;
+  }
+  .flex-properties {
+    color: #183854;
+  }
+  .flex-button-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 6px 0;
+  }
+  .flex-button-row button {
+    margin: 0;
+    white-space: normal;
+  }
+  .flex-coordinates {
+    font-variant-numeric: tabular-nums;
+  }
+  .flex-guide-lines {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .flex-guide-lines line {
+    stroke: #bde9ff;
+    stroke-width: 2;
+    stroke-dasharray: 4 3;
+  }
+  .flex-handle[data-flex-handle="control"]::after {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    transform: rotate(45deg);
+    background: #b4ddff;
+  }
+  .flex-handle[data-flex-handle="node"][aria-pressed="true"]::after {
+    background: #97dcff;
+    border-color: #144873;
+  }
+}

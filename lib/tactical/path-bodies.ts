@@ -114,13 +114,15 @@ function arrowMark(head: Marker, color: string, scale: number): SvgNode[] {
 type Run = { p: Point[]; prefix: number; ink: StrokeAppearance; body: Body | null;
   start?: Head | null; end?: Head | null; startTangent: Point; endTangent: Point };
 
-function renderRun(run: Run, view: Projection, scale: number, compact: boolean): SvgNode[] {
+function renderRun(run: Run, view: Projection, scale: number, compact: boolean, inspectOutline = false): SvgNode[] {
   const { ink, body } = run;
   let span = measure(run.p);
   if (span.total < 0.5 || ink.opacity === 0) return [];
   const straight = span;
   const sharpTurn = body && "profile" in body && hasUnsafeTurn(span, body.widthPx * scale / 2);
-  if (sharpTurn) return renderRun({ ...run, body: null }, view, scale, compact);
+  const fallback = (reason: string) => renderRun({ ...run, body: null }, view, scale, compact).map((mark, i) =>
+    inspectOutline && i === 0 ? { ...mark, attrs: { ...mark.attrs, "data-flex-fallback": reason } } : mark);
+  if (sharpTurn) return fallback("tight-turn");
   if (body?.kind === "wave" || body?.kind === "loft") {
     const shape = body;
     const count = Math.min(192, Math.max(32, Math.ceil(straight.total / 3)));
@@ -213,6 +215,7 @@ function renderRun(run: Run, view: Projection, scale: number, compact: boolean):
     }
   } else if (body?.kind === "ribbon" || body?.kind === "channel" || body?.kind === "bevel") {
     const outline = strip(samples, atMostHead, mergedHead);
+    if (inspectOutline && crossesOutline(outline)) return fallback("crossing-outline");
     if (body.kind === "channel" && finish - startCut > body.wallPx * scale * 6 &&
       widths(startCut) > Math.max(body.wallPx * scale, compact ? 1.0 : 0) * 2.1 && widths(finish) > Math.max(body.wallPx * scale, compact ? 1.0 : 0) * 2.1) {
       const wall = Math.max(body.wallPx * scale, compact ? 1.0 : 0);
@@ -270,7 +273,7 @@ function renderRun(run: Run, view: Projection, scale: number, compact: boolean):
 }
 
 /** Structural owner and paint runs come from the full topology before presentation reveal. */
-export function paintBodies(path: TacticalPath, view: Projection, scale: number, compact: boolean, reveal?: readonly string[]) {
+export function paintBodies(path: TacticalPath, view: Projection, scale: number, compact: boolean, reveal?: readonly string[], inspectOutline = false) {
   const { nodes, outgoing, incoming, owner, shown, appearance } = resolvePathPaint(path, reveal);
   const terminals = new Set(path.options.map(option => option.terminal));
   const edgePlans = new Map(path.segments.map(edge => {
@@ -316,7 +319,7 @@ export function paintBodies(path: TacticalPath, view: Projection, scale: number,
     const children = renderRun({ p, prefix: prefix.get(item.edge.from)!, ink: item.ink, body: item.body,
       start: item.edge.id === rootEdge ? displayHead(path.appearance.startHead, scale, compact) : null,
       end: terminals.has(last.edge.to) ? last.ink.endHead : null,
-      startTangent: item.startTangent, endTangent: last.endTangent }, view, scale, compact);
+      startTangent: item.startTangent, endTangent: last.endTangent }, view, scale, compact, inspectOutline);
     runs.push({ tag: "g", attrs: { "data-path-segments": ids.join(" "), "data-path-body": item.body?.kind ?? "stroke",
       ...(item.branch ? { "data-path-option": item.branch } : {}), opacity: item.ink.opacity }, children: bodyEffects(children, item.ink, scale) });
   }
@@ -324,6 +327,29 @@ export function paintBodies(path: TacticalPath, view: Projection, scale: number,
 }
 
 
+
+/** Test the actual closed outline for crossings between nonadjacent edges. */
+function crossesOutline(outline: Point[]) {
+  const points = outline.filter((p, i) => i === 0 || len(sub(p, outline[i - 1])) > 1e-7);
+  if (points.length > 1 && len(sub(points[0], points.at(-1)!)) < 1e-7) points.pop();
+  const side = (a: Point, b: Point, c: Point) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i], b = points[(i + 1) % points.length];
+    for (let j = i + 2; j < points.length - (i === 0 ? 1 : 0); j++) {
+      const c = points[j], d = points[(j + 1) % points.length];
+      if (Math.max(a.x,b.x) < Math.min(c.x,d.x) || Math.max(c.x,d.x) < Math.min(a.x,b.x) ||
+        Math.max(a.y,b.y) < Math.min(c.y,d.y) || Math.max(c.y,d.y) < Math.min(a.y,b.y)) continue;
+      const abC = side(a, b, c), abD = side(a, b, d), cdA = side(c, d, a), cdB = side(c, d, b);
+      if (abC * abD < -1e-10 && cdA * cdB < -1e-10) return true;
+      if (Math.max(Math.abs(abC), Math.abs(abD), Math.abs(cdA), Math.abs(cdB)) < 1e-9) {
+        const axis = Math.abs(a.x - b.x) > Math.abs(a.y - b.y) ? "x" : "y";
+        if (Math.min(Math.max(a[axis], b[axis]), Math.max(c[axis], d[axis])) -
+          Math.max(Math.min(a[axis], b[axis]), Math.min(c[axis], d[axis])) > 1e-7) return true;
+      }
+    }
+  }
+  return false;
+}
 
 /** Unsafe offsets fall back to a thin native stroke while retaining the exact plan and tip. */
 function hasUnsafeTurn(span: Span, radius: number) {

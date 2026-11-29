@@ -22,7 +22,7 @@ const presets = [
   { name: "Supporting run", style: { color: "#f8fff5", pattern: "dash", strokeWidthPx: 3, endHead: { ...headDefaults, shape: "open" }, outline } },
   { name: "Primary run", style: { color: "#e8ffdc", body: { kind: "ribbon", profile: "widening", widthPx: 18 }, endHead: { shape: "broad", lengthPx: 26, widthPx: 26 }, outline } },
   { name: "Precise arrival", style: { color: "#f9edaa", body: { kind: "ribbon", profile: "narrowing", widthPx: 12 }, endHead: { shape: "classic", lengthPx: 17, widthPx: 15 }, outline } },
-  { name: "Secondary run", style: { color: "#edf6ff", body: { kind: "channel", profile: "uniform", widthPx: 11, wallPx: 1.5 }, endHead: { shape: "classic", lengthPx: 19, widthPx: 17 }, outline } },
+  { name: "Secondary run", style: { color: "#edf6ff", body: { kind: "channel", profile: "uniform", widthPx: 11, wallPx: 1.5 }, endHead: { shape: "classic", lengthPx: 19, widthPx: 17 }, outline: { ...outline, widthPx: 1.5 } } },
 ] satisfies { name: string; style: Partial<Appearance> }[];
 
 const presetBounds = { minX: 0, maxX: 92, minY: 0, maxY: 36 };

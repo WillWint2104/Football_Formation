@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { ArrowUpRight, CircleDot, CircleUserRound, Cone, Crosshair, Hand, MousePointer2, Repeat2, SquareDashed, TrendingUp, Type, type LucideIcon } from "lucide-react";
 import type { TacticalScene, TrainingArea } from "@/lib/domain/tactical-scene";
 import { evaluateScene, prepareScene, sceneDuration, type Point } from "@/lib/tactical/evaluate";
@@ -15,12 +15,16 @@ import { coachingExerciseArea } from "@/lib/tactical/coaching-view";
 import { SceneDiagram } from "./SceneDiagram";
 import { EditorProperties } from "./EditorProperties";
 import { ArrowAppearanceControls } from "./ArrowAppearanceControls";
-import { arrowAppearanceDefaults, arrowAppearanceKey, type ArrowAppearances } from "@/lib/tactical/arrow-appearance-preview";
+import { arrowAppearanceDefaults, arrowAppearanceKey, asArrowPath, type ArrowAppearances } from "@/lib/tactical/arrow-appearance-preview";
 import type { Appearance } from "@/lib/domain/tactical-appearance";
+import { pathSchema } from "@/lib/domain/tactical-path";
+import { flexHandlePosition, flexPointMode, insertFlexPoint, MAX_FLEX_NODES, moveFlexHandle, nearestFlexSegment, removeFlexPoint,
+  setFlexSegmentKind, straightFlexGeometry, translateFlexPath, type FlexGeometry, type FlexHandle, type FlexPaths } from "@/lib/tactical/flex-geometry";
+import { FlexPathControls, FlexPathHandles } from "./FlexPathControls";
 import { AnimationTimeline } from "./AnimationTimeline";
 import { AnimationProperties } from "./AnimationProperties";
 
-type EditorFrame = { scene: TacticalScene; appearances: ArrowAppearances };
+type EditorFrame = { scene: TacticalScene; appearances: ArrowAppearances; flexPaths: FlexPaths };
 
 type Tool = "select" | "pan" | "player" | "ball" | "equipment" | "pass" | "run" | "press" | "rotation" | "zone" | "note";
 const gestureGuidance: Record<Tool, string> = {
@@ -43,7 +47,9 @@ const screenSteps = new Map<string, [number, number]>([
 ]);
 type EndpointDrag = { kind: "endpoint"; stageId: string; arrowId: string; endpoint: Endpoint; anchor: Point;
   pointerId: number; surface: HTMLDivElement; bounds: DOMRect; time: number; start: Point; view: Projection; before: TacticalScene; moved: boolean };
-type Gesture = EndpointDrag | { pointerId: number; surface: HTMLDivElement; start: Point; view: Projection; before: TacticalScene; ids: string[]; kind: "move" | "pan" | "draw"; from: Point; tool: Tool; moved: boolean; poseStage?: string; poseSeconds?: number };
+type FlexDrag = { kind: "flex"; key: string; pointerId: number; surface: HTMLDivElement; bounds: DOMRect; start: Point;
+  view: Projection; before: TacticalScene; time: number; geometry: FlexGeometry; handle?: FlexHandle; anchor: Point; moved: boolean };
+type Gesture = EndpointDrag | FlexDrag | { pointerId: number; surface: HTMLDivElement; start: Point; view: Projection; before: TacticalScene; beforePaths?: FlexPaths; ids: string[]; kind: "move" | "pan" | "draw"; from: Point; tool: Tool; moved: boolean; poseStage?: string; poseSeconds?: number };
 const tools: [Tool, string, LucideIcon][] = [
   ["select", "↖ Select", MousePointer2], ["pan", "✥ Pan", Hand],
   ["player", "● Player", CircleUserRound], ["ball", "◉ Ball", CircleDot], ["equipment", "△ Equipment", Cone],
@@ -53,13 +59,30 @@ const tools: [Tool, string, LucideIcon][] = [
 /** Choose a useful initial camera for cross-field contexts; it is never stored as geometry. */
 function startingRotation(scene: TacticalScene): Rotation { const area = contextArea(scene); return scene.context?.kind === "pitch" && area.width > area.length ? 270 : 0; }
 
+/** Apply legacy group translations to their local paths and discard paths whose annotations were removed. */
+function updateFlexPaths(paths: FlexPaths, before: TacticalScene, next: TacticalScene): FlexPaths {
+  if (!Object.keys(paths).length) return paths;
+  const originals = new Map(before.stages.flatMap(stage => stage.tracks.flatMap(track =>
+    track.kind === "annotation" && track.annotation.kind === "arrow"
+      ? [[arrowAppearanceKey(stage.id, track.id), track.annotation] as const] : [])));
+  const retained: Record<string, FlexGeometry> = {};
+  for (const stage of next.stages) for (const track of stage.tracks) {
+    if (track.kind !== "annotation" || track.annotation.kind !== "arrow") continue;
+    const key = arrowAppearanceKey(stage.id, track.id), path = paths[key], original = originals.get(key);
+    if (!path || !original) continue;
+    const delta = { x: track.annotation.from.x - original.from.x, y: track.annotation.from.y - original.from.y };
+    retained[key] = delta.x || delta.y ? translateFlexPath(path, delta) : path;
+  }
+  return retained;
+}
+
 /** Production authoring surface uses the same world projection/drawing primitives as saved coaching guides. */
-export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave, canSave, saveLabel, presentation, dirtyBaseline, recoveryWorkspace = false, initialSeconds = 0, appearancePilot = false }: { initial: TacticalScene; readOnly: boolean; onDirty: (dirty: boolean) => void; onSave: (scene: TacticalScene) => Promise<void>; canSave: boolean; saveLabel: string; presentation?: "coaching"; dirtyBaseline?: TacticalScene; recoveryWorkspace?: boolean; initialSeconds?: number; appearancePilot?: boolean }) {
+export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave, canSave, saveLabel, presentation, dirtyBaseline, recoveryWorkspace = false, initialSeconds = 0, appearancePilot = false, flexiblePilot = false }: { initial: TacticalScene; readOnly: boolean; onDirty: (dirty: boolean) => void; onSave: (scene: TacticalScene) => Promise<void>; canSave: boolean; saveLabel: string; presentation?: "coaching"; dirtyBaseline?: TacticalScene; recoveryWorkspace?: boolean; initialSeconds?: number; appearancePilot?: boolean; flexiblePilot?: boolean }) {
   const readOnly = historical || initial.schemaVersion === "1.1";
   const coaching = presentation === "coaching", [propertiesOpen, setPropertiesOpen] = useState(!coaching);
   const propertiesId = useId();
-  const [history, setHistory] = useState<History<EditorFrame>>(() => ({ past: [], present: { scene: initial, appearances: {} }, future: [] }));
-  const { scene, appearances } = history.present;
+  const [history, setHistory] = useState<History<EditorFrame>>(() => ({ past: [], present: { scene: initial, appearances: {}, flexPaths: {} }, future: [] }));
+  const { scene, appearances, flexPaths } = history.present;
   const [selected, setSelected] = useState<string[]>(() => {
     const arrow = appearancePilot && initial.stages[0]?.tracks.find(track => track.kind === "annotation" && track.annotation.kind === "arrow");
     return arrow ? [`annotation:${arrow.id}`] : [];
@@ -80,6 +103,18 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
     ? previewPose.annotations.find(item => `annotation:${item.id}` === selected[0] && item.annotation.kind === "arrow") : undefined;
   const appearanceKey = appearancePilot && selectedArrow && previewPose.stage
     ? arrowAppearanceKey(previewPose.stage.id, selectedArrow.id) : undefined;
+  const [pathPanel, setPathPanel] = useState<"geometry" | "appearance">("geometry");
+  const [pathSelection, setPathSelection] = useState<{ key: string; node?: string; segment?: string }>();
+  const [flexPreview, setFlexPreview] = useState<{ key: string; geometry: FlexGeometry; view: Projection }>();
+  const pathKey = flexiblePilot ? appearanceKey : undefined;
+  const pathArrow = pathKey && selectedArrow?.annotation.kind === "arrow" ? selectedArrow.annotation : undefined;
+  const activeFlex = pathKey ? flexPreview?.key === pathKey ? flexPreview.geometry : flexPaths[pathKey] : undefined;
+  const pathGeometry = activeFlex ?? (pathArrow && straightFlexGeometry(pathArrow.from, pathArrow.to));
+  const scope = pathSelection?.key === pathKey ? pathSelection : undefined;
+  const pathNode = pathGeometry && (pathGeometry.nodes.find(n => n.id === scope?.node) ?? pathGeometry.nodes[0]);
+  const pathEdge = pathGeometry && (pathGeometry.segments.find(s => s.id === scope?.segment)
+    ?? pathGeometry.segments.find(s => s.from === pathNode?.id || s.to === pathNode?.id) ?? pathGeometry.segments[0]);
+
   function changeAppearance(value: Appearance | undefined) {
     if (appearanceKey === undefined) return;
     const key = appearanceKey;
@@ -134,7 +169,8 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
           }));
           if (retained.length !== Object.keys(appearances).length) appearances = Object.fromEntries(retained);
         }
-        return recordSnapshot(h, { scene: valid, appearances }, { ...h.present, scene: before ?? h.present.scene });
+        const flexPaths = resetAppearances ? {} : updateFlexPaths(h.present.flexPaths, h.present.scene, valid);
+        return recordSnapshot(h, { scene: valid, appearances, flexPaths }, { ...h.present, scene: before ?? h.present.scene });
       });
       setMessage("Diagram updated · geometry retained in metres.");
     }
@@ -207,7 +243,7 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
   }
   /** Keep the world point beneath the pointer stationary while clamping view-only zoom. */
   function zoom(factor: number, anchor?: Point) {
-    if (gesture.current?.kind === "endpoint") return;
+    if (gesture.current?.kind === "endpoint" || gesture.current?.kind === "flex") return;
     const view = projection(); if (!view) return;
     const point = anchor ?? { x: view.width / 2, y: view.height / 2 }, before = screenToWorld(point, view), zoom = Math.max(.1, Math.min(8, (live.current.camera?.zoom ?? 1) * factor));
     const projected = fitViewport(live.current.scene, { width: view.width, height: view.height, padding: live.current.padding, fit: live.current.fit, exerciseArea: live.current.exerciseArea, customArea: live.current.customArea, rotation: live.current.rotation, setPieceFocus: live.current.focus, camera: { center: view.center, zoom }, includeContextGoals: true });
@@ -266,16 +302,112 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
       else return;
       if (!["player", "ball", "equipment"].includes(chosen)) setSelected([`annotation:${(animation ? next.stages.find((s) => s.id === stage?.id) : next.stages[0])!.tracks.at(-1)!.id}`]);
       edit(next);
+      if (flexiblePilot && ["pass", "run", "press", "rotation"].includes(chosen)) setTool("select");
       if (animation && range && !["player", "ball", "equipment"].includes(chosen) && time >= range.end) seek(range.start, false);
     } catch { setMessage("Object could not be added within scene limits."); }
   }
   /** Convert a captured pointer into local SVG pixels before inverse world projection. */
-  function point(event: PointerEvent<HTMLDivElement>) { const rect = event.currentTarget.getBoundingClientRect(); return { x: event.clientX - rect.left, y: event.clientY - rect.top }; }
+  function point(event: MouseEvent<HTMLDivElement>) { const rect = event.currentTarget.getBoundingClientRect(); return { x: event.clientX - rect.left, y: event.clientY - rect.top }; }
+  function validFlex(geometry: FlexGeometry) {
+    return !!pathArrow && pathSchema.safeParse(asArrowPath(pathArrow, arrowAppearanceDefaults(pathArrow.movement), geometry)).success;
+  }
+
+  function commitFlex(key: string, geometry: FlexGeometry) {
+    if (pathKey !== key || geometry === pathGeometry && !flexPreview) return false;
+    if (!validFlex(geometry)) {
+      setMessage("Path change rejected. Keep distinct points and handles within the diagram coordinate limits.");
+      return false;
+    }
+    setHistory(h => recordSnapshot(h, { ...h.present, flexPaths: { ...h.present.flexPaths, [key]: geometry } }));
+    setMessage("Path geometry updated.");
+    return true;
+  }
+
+  function insertInSegment(id: string, t: number) {
+    if (!pathKey || !pathGeometry || pathGeometry.nodes.length >= MAX_FLEX_NODES) return;
+    const node = crypto.randomUUID();
+    const geometry = insertFlexPoint(pathGeometry, id, t, node, crypto.randomUUID());
+    if (commitFlex(pathKey, geometry)) {
+      setPathPanel("geometry");
+      setPathSelection({ key: pathKey, node, segment: id });
+    }
+  }
+
+  function insertAtPointer(event: MouseEvent<HTMLDivElement>, view: Projection) {
+    if (event.altKey || event.shiftKey || !pathGeometry || gesture.current ||
+      (event.target instanceof Element && event.target.closest("button"))) return;
+    const nearest = nearestFlexSegment(pathGeometry, screenToWorld(point(event), view));
+    if (nearest && nearest.distance * view.scale <= 14) insertInSegment(nearest.id, nearest.t);
+  }
+
+  function selectPathHandle(handle: FlexHandle) {
+    if (!pathKey || !pathGeometry) return;
+    if (handle.kind === "node") setPathSelection({ key: pathKey, node: handle.id });
+    else {
+      const edge = pathGeometry.segments.find(segment => segment.id === handle.id);
+      if (edge) setPathSelection({ key: pathKey, node: edge[handle.side], segment: handle.id });
+    }
+  }
+
+  function beginFlexDrag(event: PointerEvent<HTMLDivElement>, view: Projection, start: Point, key: string, geometry: FlexGeometry, anchor: Point, handle?: FlexHandle) {
+    const surface = event.currentTarget;
+    surface.setPointerCapture(event.pointerId);
+    gesture.current = { kind: "flex", key, pointerId: event.pointerId, surface, bounds: surface.getBoundingClientRect(), start,
+      view, before: scene, time, geometry, handle, anchor, moved: false };
+  }
+
+  function flexDragGeometry(g: FlexDrag, event: PointerEvent<HTMLDivElement>, view: Projection) {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    if (scene !== g.before || time !== g.time || pathKey !== g.key ||
+      bounds.width !== g.bounds.width || bounds.height !== g.bounds.height || bounds.left !== g.bounds.left || bounds.top !== g.bounds.top ||
+      view.scale !== g.view.scale || view.rotation !== g.view.rotation || view.center.x !== g.view.center.x || view.center.y !== g.view.center.y) return;
+    const start = screenToWorld(g.start, g.view), end = screenToWorld(point(event), g.view);
+    const precise = { x: Number((g.anchor.x + end.x - start.x).toFixed(3)), y: Number((g.anchor.y + end.y - start.y).toFixed(3)) };
+    const next = snapped(precise, g.view);
+    const geometry = g.handle ? moveFlexHandle(g.geometry, g.handle, next)
+      : translateFlexPath(g.geometry, { x: next.x - g.anchor.x, y: next.y - g.anchor.y });
+    if (validFlex(geometry)) return geometry;
+  }
+
+  function flexKey(event: KeyboardEvent<HTMLButtonElement>, handle: FlexHandle, at: Point, view: Projection) {
+    if (gesture.current || !activeFlex || !pathKey) return;
+    const key = event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && (key === "z" || key === "y")) {
+      event.preventDefault();
+      historyStep(key === "y" || event.shiftKey ? "redo" : "undo");
+      return;
+    }
+    const step = screenSteps.get(event.key);
+    if (!step) return;
+    event.preventDefault();
+    selectPathHandle(handle);
+    const a = screenToWorld({ x: 0, y: 0 }, view), b = screenToWorld({ x: step[0], y: step[1] }, view);
+    const metres = event.shiftKey ? 5 : snap ? grid : .25;
+    commitFlex(pathKey, moveFlexHandle(activeFlex, handle, {
+      x: at.x + Math.round((b.x - a.x) * view.scale) * metres,
+      y: at.y + Math.round((b.y - a.y) * view.scale) * metres,
+    }));
+  }
+
   /** Begin selection, group movement, panning or static-overlay creation from one pointer anchor. */
   function down(event: PointerEvent<HTMLDivElement>, view: Projection) {
     if (event.button !== 0 || gesture.current) return;
     if (playing) { setPlaying(false); return; }
     const start = point(event);
+    const target = event.target instanceof Element ? event.target : null;
+    const flexButton = target?.closest<HTMLButtonElement>("[data-flex-handle]");
+    if (!event.altKey && flexButton && activeFlex && pathKey) {
+      const { flexHandle, flexId, flexSide } = flexButton.dataset;
+      const handle: FlexHandle = flexHandle === "control"
+        ? { kind: "control", id: flexId!, side: flexSide as "from" | "to" } : { kind: "node", id: flexId! };
+      const anchor = flexHandlePosition(activeFlex, handle);
+      if (!anchor) return;
+      event.preventDefault();
+      flexButton.focus({ preventScroll: true });
+      selectPathHandle(handle);
+      beginFlexDrag(event, view, start, pathKey, activeFlex, anchor, handle);
+      return;
+    }
     const hitHandle = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-arrow-endpoint]") : null;
     const hitEndpoint = hitHandle?.dataset.arrowEndpoint;
     if (!event.altKey && hitHandle && (hitEndpoint === "from" || hitEndpoint === "to") && selectedArrow?.annotation.kind === "arrow" && previewPose.stage) {
@@ -301,7 +433,16 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
     if (tool === "select") {
       const ids = id ? event.shiftKey ? selected.includes(id) ? selected.filter((s) => s !== id) : [...selected, id] : selected.includes(id) ? selected : [id] : [];
       setSelected(ids);
-      if (id && !readOnly && ids.includes(id)) gesture.current = { pointerId: event.pointerId, surface: event.currentTarget, start, view, before: scene, ids, kind: "move", from, tool, moved: false, ...(animation && stage ? { poseStage: stage.id, poseSeconds: localTime } : {}) };
+      const key = !event.shiftKey && ids.length === 1 && id?.startsWith("annotation:") && previewPose.stage
+        ? arrowAppearanceKey(previewPose.stage.id, id.slice(11)) : undefined;
+      const geometry = flexiblePilot && key ? flexPaths[key] : undefined;
+      if (!readOnly && key && geometry) {
+        const segment = target?.closest("[data-flex-segment]")?.getAttribute("data-flex-segment");
+        if (segment) setPathSelection({ key, segment });
+        beginFlexDrag(event, view, start, key, geometry, geometry.nodes[0].position);
+        return;
+      }
+      if (id && !readOnly && ids.includes(id)) gesture.current = { pointerId: event.pointerId, surface: event.currentTarget, start, view, before: scene, beforePaths: flexPaths, ids, kind: "move", from, tool, moved: false, ...(animation && stage ? { poseStage: stage.id, poseSeconds: localTime } : {}) };
     } else if (!readOnly) {
       if (["player", "ball", "equipment", "note"].includes(tool)) addAt(snapped(from, view));
       else gesture.current = { pointerId: event.pointerId, surface: event.currentTarget, start, view, before: scene, ids: [], kind: "draw", from: snapped(from, view), tool, moved: false };
@@ -326,6 +467,14 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
   function move(event: PointerEvent<HTMLDivElement>, view: Projection) {
     const g = gesture.current;
     if (!g || event.pointerId !== g.pointerId) return;
+    if (g.kind === "flex") {
+      const current = point(event);
+      g.moved ||= Math.hypot(current.x - g.start.x, current.y - g.start.y) > 2;
+      if (!g.moved) return;
+      const geometry = flexDragGeometry(g, event, view);
+      setFlexPreview(geometry ? { key: g.key, geometry, view: g.view } : undefined);
+      return;
+    }
     if (g.kind === "endpoint") {
       const current = point(event);
       g.moved ||= Math.hypot(current.x - g.start.x, current.y - g.start.y) > 2;
@@ -346,7 +495,7 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
       const posed = g.poseStage ? { ...g.before, entities: evaluateScene(posePreview(g.before, g.poseStage, time), time).entities } : g.before;
       const anchor = posed.entities.find((e) => g.ids.includes(`entity:${e.id}`))?.position ?? g.from;
       const target = snapPoint({ x: anchor.x + dx, y: anchor.y + dy }, posed, g.ids, snap ? grid : null, objects, 10 / g.view.scale);
-      try { const next = moveSelection(g.before, g.ids, target.x - anchor.x, target.y - anchor.y, g.poseStage, g.poseSeconds); setHistory((h) => ({ ...h, present: { ...h.present, scene: next } })); } catch { setMessage("Movement rejected. Animate players/balls; position equipment in Layout mode."); }
+      try { const next = moveSelection(g.before, g.ids, target.x - anchor.x, target.y - anchor.y, g.poseStage, g.poseSeconds); setHistory((h) => ({ ...h, present: { ...h.present, scene: next, flexPaths: updateFlexPaths(g.beforePaths ?? {}, g.before, next) } })); } catch { setMessage("Movement rejected. Animate players/balls; position equipment in Layout mode."); }
     }
   }
   /** Commit one history entry per drag; clicks and snap-collapsed drags use nonzero defaults. */
@@ -354,12 +503,21 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
     const g = gesture.current;
     if (!g || g.pointerId !== event.pointerId) return;
     gesture.current = null;
+    if (g.kind === "flex") {
+      setFlexPreview(undefined);
+      if (g.moved) {
+        const geometry = flexDragGeometry(g, event, view);
+        if (geometry) commitFlex(g.key, geometry);
+        else setMessage("Path change cancelled. Keep endpoints distinct and the board still during a drag.");
+      }
+      return;
+    }
     if (g.kind === "endpoint") {
       setEndpointPreview(undefined);
       if (g.moved) operate(() => reviseArrow(g.before, g.stageId, g.arrowId, { [g.endpoint]: endpointPosition(g, event, view) }));
       return;
     }
-    if (g.kind === "move" && g.moved) setHistory((h) => recordSnapshot(h, h.present, { ...h.present, scene: g.before }));
+    if (g.kind === "move" && g.moved) setHistory((h) => recordSnapshot(h, h.present, { ...h.present, scene: g.before, flexPaths: g.beforePaths ?? {} }));
     if (g.kind === "draw") {
       const to = snapped(screenToWorld(point(event), g.view), g.view, []);
       addAt(g.from, g.tool, g.moved && Math.hypot(to.x - g.from.x, to.y - g.from.y) > .000001 ? to : undefined);
@@ -371,15 +529,19 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
     if (!g || (event && event.pointerId !== g.pointerId)) return;
     gesture.current = null;
     if (g.surface.hasPointerCapture(g.pointerId)) g.surface.releasePointerCapture(g.pointerId);
-    if (g.kind === "move") setHistory((h) => ({ ...h, present: { ...h.present, scene: g.before } }));
+    if (g.kind === "move") setHistory((h) => ({ ...h, present: { ...h.present, scene: g.before, flexPaths: g.beforePaths ?? {} } }));
+    if (g.kind === "flex") { setFlexPreview(undefined); setMessage("Path edit cancelled."); }
     if (g.kind === "endpoint") {
       setEndpointPreview(undefined);
       setMessage("Arrow endpoint edit cancelled.");
     }
   }
-  function cancelEndpoint() { if (gesture.current?.kind === "endpoint") cancel(); }
+  function cancelEndpoint() { if (gesture.current?.kind === "endpoint" || gesture.current?.kind === "flex") cancel(); }
 
   function arrowHandles(view: Projection) {
+    if (activeFlex && pathNode && pathEdge) return <FlexPathHandles path={activeFlex} view={view} nodeId={pathNode.id} edgeId={pathEdge.id}
+      showControls={pathPanel === "geometry"} select={selectPathHandle} onKey={(event, handle, at) => flexKey(event, handle, at, view)}
+      retainFocus={retainEditorFocus} />;
     if (selectedArrow?.annotation.kind !== "arrow" || !previewPose.stage) return;
     const arrow = selectedArrow.annotation;
     const authoredStage = previewPose.stage.id;
@@ -426,7 +588,7 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
   }
   /** Provide object-editing shortcuts outside form inputs and contain focus in expanded-board mode. */
   function keyboard(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "Escape" && gesture.current?.kind === "endpoint") { event.preventDefault(); cancel(); return; }
+    if (event.key === "Escape" && (gesture.current?.kind === "endpoint" || gesture.current?.kind === "flex")) { event.preventDefault(); cancel(); return; }
     if (expanded && event.key === "Escape") { cancel(); setExpanded(false); return; }
     if (expanded && event.key === "Tab") {
       const nodes = [...root.current!.querySelectorAll<HTMLElement>("button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),summary")].filter((n) => n.getClientRects().length);
@@ -444,7 +606,9 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
     if (direction && selected.length) {
       event.preventDefault(); const view = projection(); if (!view) return;
       const a = screenToWorld({ x: 0, y: 0 }, view), b = screenToWorld({ x: direction[0], y: direction[1] }, view), step = event.shiftKey ? 5 : snap ? grid : .25;
-      operate(() => moveSelection(scene, selected, (b.x - a.x) * view.scale * step, (b.y - a.y) * view.scale * step, animation ? stage?.id : undefined, localTime));
+      const dx = (b.x - a.x) * view.scale * step, dy = (b.y - a.y) * view.scale * step;
+      if (pathKey && activeFlex) commitFlex(pathKey, translateFlexPath(activeFlex, { x: dx, y: dy }));
+      else operate(() => moveSelection(scene, selected, dx, dy, animation ? stage?.id : undefined, localTime));
     }
   }
   const ghostIds = selected.filter((id) => id.startsWith("entity:") && !stage?.hiddenEntityIds?.includes(id.slice(7)));
@@ -492,7 +656,10 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
         {scene.context?.kind === "pitch" && scene.context.region === "set-piece" && <label>Focus<select aria-label="Set-piece focus" value={focus} onChange={(e) => { setFocus(e.target.value as typeof focus); frame("context"); }}><option value="delivery">Delivery + box</option><option value="box">Penalty box</option></select></label>}
         <span className="editor-spacer" /><button onClick={() => zoom(.8)} aria-label="Zoom out">−</button><button onClick={() => zoom(1.25)} aria-label="Zoom in">+</button><button ref={expandButton} onClick={() => { cancelEndpoint(); setExpanded(!expanded); }}>{expanded ? "Exit board" : "Expand board"}</button></div>
     </div>;
-  return <div ref={root} className={`tactical-editor${coaching ? " editor-coaching" : ""}${animation ? " editor-animation" : ""}${expanded ? " editor-expanded" : ""}${recoveryWorkspace ? " recovery-tactical-editor" : ""}`} data-properties-open={propertiesOpen || undefined} tabIndex={0} role={expanded ? "dialog" : "region"} aria-modal={expanded || undefined} aria-label="Tactical diagram editor" onKeyDown={keyboard}>
+  return <>{flexiblePilot && <div className="editor-heading">
+    <div><h1>Flexible paths</h1><p className="calendar-muted">{scene.context?.kind === "pitch" ? "Football pitch" : "Independent practice"} · {contextArea(scene).length} × {contextArea(scene).width} m</p></div>
+    <p className="c7d-draft-status">Local draft · changes reset on reload</p>
+  </div>}<div ref={root} className={`tactical-editor${coaching ? " editor-coaching" : ""}${animation ? " editor-animation" : ""}${expanded ? " editor-expanded" : ""}${recoveryWorkspace ? " recovery-tactical-editor" : ""}`} data-properties-open={propertiesOpen || undefined} tabIndex={0} role={expanded ? "dialog" : "region"} aria-modal={expanded || undefined} aria-label="Tactical diagram editor" onKeyDown={keyboard}>
     {recoveryWorkspace ? <div className="editor-command-strip">{pitchTools}{topbar}</div> : <>{topbar}{pitchTools}</>}
     <div className="editor-layout"><section className="editor-canvas-column" aria-label="Drawing workspace">
       {coaching && <p className="editor-gesture-guidance" role="status" aria-label="Drawing guidance" aria-live="polite">{tool === "select" && animation ? "Drag a player or ball for its timed pose; drag arrows, areas or notes for the active stage. Shift + click toggles selection. Place equipment in Layout." : gestureGuidance[tool]} Esc cancels the current gesture{expanded ? " and exits the expanded board" : ""}. {readOnly ? "Editing and undo are unavailable while the diagram is read only." : "Ctrl/Cmd + Z undoes."}</p>}
@@ -501,7 +668,7 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
           height: !coaching && !recoveryWorkspace ? canvasHeight ?? 360 : undefined,
           "--editor-available-height": recoveryWorkspace && canvasHeight !== undefined ? `${canvasHeight}px` : undefined,
         } as CSSProperties}>
-        <SceneDiagram scene={endpointPreview?.scene ?? scene} title="Editable tactical diagram" screenMode={coaching || expanded || recoveryWorkspace ? "expanded" : "standard"} options={{ arrowAppearances: appearancePilot ? appearances : undefined, padding, fit, surface: recoveryWorkspace ? "transparent" : undefined, paint: coaching || recoveryWorkspace ? "coaching-light" : undefined, exerciseArea, customArea, camera, rotation, setPieceFocus: focus, seconds: time, poseStageId: animation && !playing ? stage?.id : undefined, gridMetres: showGrid ? grid : undefined, guides, labels: true, paths: animation ? paths : "stage", selectedIds: selected, ghosts: ghostPositions }} interaction={{ down, move, up, cancel, lostCapture: cancel, overlay: arrowHandles, heldView: endpointPreview?.view }} />
+        <SceneDiagram scene={endpointPreview?.scene ?? scene} title="Editable tactical diagram" screenMode={coaching || expanded || recoveryWorkspace ? "expanded" : "standard"} options={{ arrowPaths: flexiblePilot ? flexPreview ? { ...flexPaths, [flexPreview.key]: flexPreview.geometry } : flexPaths : undefined, arrowAppearances: appearancePilot ? appearances : undefined, padding, fit, surface: recoveryWorkspace ? "transparent" : undefined, paint: coaching || recoveryWorkspace ? "coaching-light" : undefined, exerciseArea, customArea, camera, rotation, setPieceFocus: focus, seconds: time, poseStageId: animation && !playing ? stage?.id : undefined, gridMetres: showGrid ? grid : undefined, guides, labels: true, paths: animation ? paths : "stage", selectedIds: selected, ghosts: ghostPositions }} interaction={{ down, move, up, cancel, lostCapture: cancel, doubleClick: flexiblePilot ? insertAtPointer : undefined, overlay: arrowHandles, heldView: endpointPreview?.view ?? flexPreview?.view }} />
       </div>
       <div className="editor-status"><span>{animation ? `${framing}${camera ? " · manual" : ""}` : "Blue / red · yellow neutral"}</span><span>→ Pass · ⇢ Run · Press · ↝ Rotation</span><span>{scene.entities.length} objects · {selected.length} selected · {Math.round((camera?.zoom ?? 1) * 100)}% · {rotation}°</span></div>
       {animation && <AnimationTimeline scene={scene} selected={stage?.id ?? ""} seconds={time} playing={playing} speed={speed} disabled={readOnly} onSeek={seek} onStage={(id) => { const r = stageRanges(scene).find((s) => s.stage.id === id)!; seek(r.start, false); selectStage(id); }} onPlay={() => { if (playing) setPlaying(false); else { cancelEndpoint(); clearAnnotationSelection(); clock.current = time >= duration ? 0 : time; setSeconds(clock.current); setPlaying(true); } }} onRestart={() => seek(0)} onSpeed={setSpeed} onAdd={() => { try { cancelEndpoint(); const next = appendStage(scene); edit(next); const r = stageRanges(next).at(-1)!; selectStage(r.stage.id); clock.current = r.start; setSeconds(r.start); } catch { setMessage("Stage limit reached."); } }} />}
@@ -509,10 +676,22 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
       <details className="editor-object-list"><summary>Objects & keyboard selection · {scene.entities.length} anchors</summary><div>{previewEntities.map((e) => <button key={e.id} data-object-id={e.id} aria-pressed={selected.includes(`entity:${e.id}`)} onClick={(event) => setSelected(event.shiftKey ? [...new Set([...selected, `entity:${e.id}`])] : [`entity:${e.id}`])}>{e.kind === "player" ? `${e.team.toUpperCase()} #${e.number}` : e.kind === "equipment" ? e.equipment : "Ball"} · {e.position.x.toFixed(1)}, {e.position.y.toFixed(1)} m</button>)}{(animation ? stage : scene.stages[0])?.tracks.filter((t) => t.kind === "annotation").map((t) => t.kind === "annotation" && <button key={t.id} disabled={playing} aria-pressed={selected.includes(`annotation:${t.id}`)} onClick={() => setSelected([`annotation:${t.id}`])}>{t.annotation.kind === "arrow" || t.annotation.kind === "path" ? `${t.annotation.movement} route` : t.annotation.kind === "area" ? t.annotation.label : t.annotation.text}</button>)}</div></details>
     </section><aside id={propertiesId} hidden={!propertiesOpen} className="editor-inspector" aria-label="Contextual properties">
       <header className="editor-inspector-heading"><h2>Properties</h2><span>{recoveryWorkspace ? selectionLabel : selected.length ? `${selected.length} selected` : "Diagram"}</span></header>
-      <fieldset disabled={readOnly || playing || !!endpointPreview}>
-      {appearanceKey && selectedArrow?.annotation.kind === "arrow" &&
+      <fieldset disabled={readOnly || playing || !!endpointPreview || !!flexPreview}>
+      {pathKey && <div className="flex-panel-switch" role="group" aria-label="Path properties">
+        <button type="button" aria-pressed={pathPanel === "geometry"} onClick={() => setPathPanel("geometry")}>Geometry</button>
+        <button type="button" aria-pressed={pathPanel === "appearance"} onClick={() => setPathPanel("appearance")}>Appearance</button>
+      </div>}
+      {appearanceKey && (!pathKey || pathPanel === "appearance") && selectedArrow?.annotation.kind === "arrow" &&
         <ArrowAppearanceControls key={appearanceKey} appearance={appearances[appearanceKey]} defaults={arrowAppearanceDefaults(selectedArrow.annotation.movement)} onChange={changeAppearance} />}
-      {recoveryWorkspace && <EditorProperties scene={scene} selected={selected} mutate={mutate} edit={edit} onFrame={() => frame("context")} animation={animation} stageId={animation ? stage?.id : undefined} collapseField />}
+      {pathKey && pathGeometry && pathNode && pathEdge && pathPanel === "geometry" && <FlexPathControls
+        path={pathGeometry} node={pathNode} edge={pathEdge}
+        onPoint={node => setPathSelection({ key: pathKey, node })}
+        onSegment={segment => setPathSelection({ key: pathKey, node: pathNode.id, segment })}
+        onAdd={() => insertInSegment(pathEdge.id, .5)}
+        onMode={mode => commitFlex(pathKey, flexPointMode(pathGeometry, pathNode.id, mode))}
+        onRemove={() => { if (commitFlex(pathKey, removeFlexPoint(pathGeometry, pathNode.id))) setPathSelection(undefined); }}
+        onKind={kind => commitFlex(pathKey, setFlexSegmentKind(pathGeometry, pathEdge.id, kind))} />}
+      {recoveryWorkspace && (!pathKey || pathPanel === "geometry" && !activeFlex) && <EditorProperties scene={scene} selected={selected} mutate={mutate} edit={edit} onFrame={() => frame("context")} animation={animation} stageId={animation ? stage?.id : undefined} collapseField />}
       {animation && (recoveryWorkspace
         ? <details ref={stageSettings} className="recovery-board-option"><summary>Stage settings</summary><div><AnimationProperties scene={scene} stageId={stage?.id ?? ""} selected={selected} seconds={time} onSeekPose={(value) => seek(value, false)} operate={operate} /></div></details>
         : <AnimationProperties scene={scene} stageId={stage?.id ?? ""} selected={selected} seconds={time} onSeekPose={(value) => seek(value, false)} operate={operate} />)}
@@ -528,5 +707,5 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
       {animation && technicalSection("Authoring display", <><div className="editor-button-grid"><button onClick={() => frame("context")}>Fit exercise</button><button onClick={() => frame("all")}>Fit all</button><button onClick={() => frame("pitch")}>{scene.context?.kind === "neutral" ? "Fit boundary" : "Fit pitch"}</button></div><p className="calendar-muted">Fit stage captures the selected stage, including path endpoints. The view stays held until you refit, pan or zoom.</p><label className="editor-check"><input type="checkbox" checked={ghosts} onChange={(e) => setGhosts(e.target.checked)} />Start / end ghosts</label><label>Movement paths<select aria-label="Movement paths" value={paths} onChange={(e) => setPaths(e.target.value as typeof paths)}><option value="active">Relevant active paths</option><option value="stage">Current stage paths</option><option value="none">Hide paths</option></select></label></>)}
       <p className="calendar-muted editor-help">Shift + click selects a group. Arrow keys move in screen direction; Shift moves 5 m. Ctrl/Cmd Z undoes; Shift Z redoes. Alt + drag pans. Esc cancels. {animation ? "Pose edits are stage-local; shared boundaries remain connected." : "Layout changes move an object's entire path; Animation edits a timed pose."}</p>
     </aside></div>
-  </div>;
+  </div></>;
 }

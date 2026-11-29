@@ -23,13 +23,13 @@ const scene = tacticalSceneSchema.parse({
 const ignoreDraftStatus = () => {};
 const ignoreSave = async () => {};
 
-export function C7dAppearancePilot() {
+export function C7dAppearancePilot({ flexible = false }: { flexible?: boolean }) {
   return <div className="calendar-workspace editor-workspace recovery-editor-workspace c7d-pilot">
-    <div className="editor-heading">
+    {!flexible && <div className="editor-heading">
       <div><h1>Arrow appearance</h1><p className="calendar-muted">Passing and support · 28 × 18 m</p></div>
       <p className="c7d-draft-status">Local draft · changes reset on reload</p>
-    </div>
-    <TacticalEditor initial={scene} appearancePilot recoveryWorkspace readOnly={false}
+    </div>}
+    <TacticalEditor initial={scene} appearancePilot flexiblePilot={flexible} recoveryWorkspace readOnly={false}
       onDirty={ignoreDraftStatus} onSave={ignoreSave} saveLabel="Save diagram" canSave={false} />
   </div>;
 }

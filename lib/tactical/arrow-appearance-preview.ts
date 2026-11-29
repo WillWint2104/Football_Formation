@@ -5,6 +5,7 @@ import { paintBodies } from "./path-bodies";
 import { paintPath } from "./path-paint";
 import { screenCoachingPalette } from "./screen-presentation";
 import type { Projection } from "./viewport";
+import { straightFlexGeometry, type FlexGeometry } from "./flex-geometry";
 
 /** Styles belong to the local editor frame, outside the saved scene and its revisions. */
 export type ArrowAppearances = Readonly<Record<string, Appearance>>;
@@ -24,16 +25,12 @@ export function arrowAppearanceDefaults(movement: ArrowAnnotation["movement"]): 
 }
 
 /** Adapt the authored endpoints to the existing painter for this render only. */
-export function paintArrowAppearance(arrow: ArrowAnnotation, appearance: Appearance, view: Projection, compact: boolean) {
-  const path: TacticalPath = {
-    kind: "path", movement: arrow.movement, root: "start", appearance,
-    nodes: [
-      { id: "start", point: "corner", position: arrow.from },
-      { id: "end", point: "corner", position: arrow.to },
-    ],
-    segments: [{ id: "straight", kind: "line", from: "start", to: "end" }],
-    options: [{ id: "end", terminal: "end" }],
-  };
+export function asArrowPath(arrow: ArrowAnnotation, appearance: Appearance, geometry = straightFlexGeometry(arrow.from, arrow.to)): TacticalPath {
+  return { kind: "path", movement: arrow.movement, appearance, ...geometry };
+}
+
+export function paintArrowAppearance(arrow: ArrowAnnotation, appearance: Appearance, view: Projection, compact: boolean, geometry?: FlexGeometry) {
+  const path = asArrowPath(arrow, appearance, geometry);
   const scale = compact ? .54 : 1;
-  return appearance.body ? paintBodies(path, view, scale, compact) : paintPath(path, view, undefined, false, scale, compact);
+  return appearance.body ? paintBodies(path, view, scale, compact, undefined, !!geometry) : paintPath(path, view, undefined, false, scale, compact);
 }
