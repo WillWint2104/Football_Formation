@@ -1,8 +1,9 @@
 import type { TacticalScene, TrainingArea } from "../domain/tactical-scene";
 import type { EvaluatedScene, Point } from "./evaluate";
 import { areaBounds, contentBounds, equipmentFootprint, type Bounds } from "./viewport";
+import { measuredComposition } from "./diagram-first";
 
-export type GridArrangement = "row" | "grid";
+export type GridArrangement = "auto" | "row" | "grid";
 export type GridStation = { id: string; label: string; offset: Point; extent: Bounds; area?: TrainingArea; kind: "source" | "repeat" | "authored" };
 export type GridPlan = { stations: GridStation[]; extent: Bounds; source: Bounds; authored: boolean; clearance: number | null };
 export type InventoryItem = { name: string; quantity: number | null };
@@ -61,7 +62,9 @@ export function gridPlan(scene: TacticalScene, pose: EvaluatedScene, area: Train
   if (!Number.isInteger(count) || count < 1 || count > 4 || !Number.isFinite(clearance) || clearance < 0 || clearance > 20) {
     throw new RangeError("Use one to four stations with clear spacing from 0 to 20 metres.");
   }
-  const columns = arrangement === "grid" ? Math.ceil(Math.sqrt(count)) : count;
+  const recommendedGrid = arrangement === "auto" && count === 4
+    && measuredComposition(gridWidth(source) / gridDepth(source)) === "balanced";
+  const columns = arrangement === "grid" || recommendedGrid ? Math.ceil(Math.sqrt(count)) : count;
   const stations: GridStation[] = Array.from({length:count},(_,index)=>{
     const offset = {
       x:(index % columns) * (gridWidth(source) + clearance),

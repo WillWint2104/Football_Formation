@@ -60,7 +60,7 @@ export function sizePlayerDiscs(mode: DiagramSize, glyphs: ReturnType<typeof scr
 }
 
 /** Reserve a collision-free box near the projected anchor, including the outer edges of a zone. */
-export function screenLabelBox(anchor: ScreenBox, w: number, h: number, occupied: ScreenBox[], width: number, height: number) {
+export function screenLabelBox(anchor: ScreenBox, w: number, h: number, occupied: ScreenBox[], width: number, height: number, origin = { x: 0, y: 0 }) {
   const middleX = anchor.x + (anchor.w - w) / 2, middleY = anchor.y + (anchor.h - h) / 2;
   const xs = [middleX, anchor.x, anchor.x + anchor.w - w];
   const ys = [middleY, anchor.y, anchor.y + anchor.h - h];
@@ -68,9 +68,11 @@ export function screenLabelBox(anchor: ScreenBox, w: number, h: number, occupied
     ...[anchor.y - h - 4, anchor.y + anchor.h + 4, anchor.y + 4, anchor.y + anchor.h - h - 4].flatMap(y => xs.map(x => ({ x, y }))),
     ...[anchor.x - w - 4, anchor.x + anchor.w + 4].flatMap(x => ys.map(y => ({ x, y }))),
   ];
+  const right = origin.x + width, bottom = origin.y + height;
   return candidates.map(({ x, y }) => ({
-    x: Math.max(3, Math.min(width - w - 3, x)), y: Math.max(3, Math.min(height - h - 3, y)), w, h,
-  })).find(box => box.x + w <= width - 3 && box.y + h <= height - 3 &&
+    x: Math.max(origin.x + 3, Math.min(right - w - 3, x)),
+    y: Math.max(origin.y + 3, Math.min(bottom - h - 3, y)), w, h,
+  })).find(box => box.x + w <= right - 3 && box.y + h <= bottom - 3 &&
     !occupied.some(other => boxesOverlap(box, other)));
 }
 

@@ -1,3 +1,4 @@
+import { closeViewSettings, openViewSettings } from "../fixtures/diagram-view-controls";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -77,9 +78,11 @@ test("exact saved scene renders across viewer, existing editor and four station 
   await expect(board.locator(path)).toBeVisible();
   await expect(board.locator("[data-channel]")).toHaveCount(1);
   await capture(page, info, "viewer");
-  await tactical.getByRole("button", { name: "Grid plan", exact: true }).click();
-  await tactical.getByRole("combobox", { name: "Station count" }).selectOption("4");
-  await tactical.getByRole("combobox", { name: "Station arrangement" }).selectOption("grid");
+  const settings = await openViewSettings(tactical);
+  await settings.getByRole("button", { name: "Grid plan", exact: true }).click();
+  await settings.getByRole("combobox", { name: "Station count" }).selectOption("4");
+  await settings.getByRole("combobox", { name: "Station arrangement" }).selectOption("grid");
+  await closeViewSettings(settings);
   const grid = tactical.locator(".p6c-grid-board[data-ready=true]");
   await expect(grid.locator("defs " + path)).toHaveCount(1);
   await expect(grid.locator("[data-station-drawing]")).toHaveCount(4);
@@ -179,10 +182,12 @@ test("measures actual browser settling with complex diagrams, four stations and 
   await expect(tactical.locator(".scene-diagram [data-path-id]")).toHaveCount(10);
   await settled();
   metrics.routeAndPaintMs = performance.now() - start;
-  await tactical.getByRole("button", { name: "Grid plan", exact: true }).click();
+  const settings = await openViewSettings(tactical);
+  await settings.getByRole("button", { name: "Grid plan", exact: true }).click();
   start = performance.now();
-  await tactical.getByRole("combobox", { name: "Station count" }).selectOption("4");
-  await tactical.getByRole("combobox", { name: "Station arrangement" }).selectOption("grid");
+  await settings.getByRole("combobox", { name: "Station count" }).selectOption("4");
+  await settings.getByRole("combobox", { name: "Station arrangement" }).selectOption("grid");
+  await closeViewSettings(settings);
   await expect(tactical.locator(".p6c-grid-board defs [data-path-id]")).toHaveCount(10);
   await expect(tactical.locator(".p6c-grid-board [data-station-drawing]")).toHaveCount(4);
   await settled();

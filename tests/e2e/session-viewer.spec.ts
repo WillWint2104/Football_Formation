@@ -1,13 +1,22 @@
-import { expect, test, type Page } from "@playwright/test";
+import { closeViewSettings, openViewSettings } from "../fixtures/diagram-view-controls";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { coachingPresentationBundle } from "../fixtures/coaching-presentation";
 import { domainBundleSchema } from "../../lib/domain/validation";
 
-async function viewerFixture(page: Page, { activityCount, areaLength }: { activityCount?: number; areaLength?: number } = {}) {
+async function chooseFit(workspace: Locator, name: string) {
+  const settings = await openViewSettings(workspace);
+  await settings.getByRole("button", { name, exact: true }).click();
+  await closeViewSettings(settings);
+}
+
+async function viewerFixture(page: Page, { activityCount, areaLength, longTitle, singleAttachment }: { activityCount?: number; areaLength?: number; longTitle?: string; singleAttachment?: boolean } = {}) {
   const { bundle, session, scene } = coachingPresentationBundle();
+  if (longTitle) session.content.title = longTitle;
   const activity = session.content.activities[1];
   if (areaLength !== undefined && activity.content.area) activity.content.area.length = areaLength;
   const sibling = bundle.scenes.find(s => s.id === "example-rondo" && s.revision === 2)!;
-  activity.content.diagrams.push({ scene: { id: sibling.id, revision: sibling.revision }, representativeSeconds: 4 });
+  if (singleAttachment) activity.content.diagrams = activity.content.diagrams.slice(0, 1);
+  else activity.content.diagrams.push({ scene: { id: sibling.id, revision: sibling.revision }, representativeSeconds: 4 });
   activity.content.instructions = Array.from({ length: 18 }, (_, i) => `Step ${i + 1}. Check shoulders before receiving and support the spare player to break the line.`);
   scene.stages[0].tracks.push({ id: "coach-note", kind: "annotation", visibleFrom: 0, visibleUntil: 2,
     annotation: { kind: "note", position: { x: 15, y: 7 }, text: "Turn out of pressure before looking forward." } });
@@ -72,7 +81,7 @@ test("separates activity, diagram and authored stages and keeps the pitch stable
   const board = tactical.locator(".scene-diagram");
   await expect(board).toHaveAttribute("data-frame-fit", "all");
   await expect(board).toHaveAttribute("data-cropped-details", "0");
-  await tactical.getByRole("button", { name: "Fit exercise", exact: true }).click();
+  await chooseFit(tactical, "Fit exercise");
   await expect(board).toHaveAttribute("data-frame-length", "12");
   await expect(board).toHaveAttribute("data-frame-width", "20");
   await expect(board.locator("[data-entity-id=p6]")).toHaveAttribute("data-world-x", "3.5");
@@ -87,20 +96,21 @@ test("separates activity, diagram and authored stages and keeps the pitch stable
   const stage = tactical.getByRole("combobox", { name: "Scene stage" });
   await stage.focus();
   await page.keyboard.press("ArrowDown");
-  await expect(stage.locator("option:checked")).toHaveText("3 of 6 · Authored phase 3");
+  await expect(stage.locator("option:checked")).toHaveText("Authored phase 3");
   await expect(board.locator("[data-entity-id=p6]")).toHaveAttribute("data-world-x", "5");
   await expect(board).toHaveAttribute("data-frame-fit", "exercise");
   await tactical.getByRole("button", { name: "Saved view" }).click();
   await expect(board).toHaveAttribute("data-time", "1");
-  await tactical.getByRole("button", { name: "Fit all", exact: true }).click();
+  await chooseFit(tactical, "Fit all");
   await expect(board).toHaveAttribute("data-frame-fit", "all");
   await expect(board).toHaveAttribute("data-cropped-details", "0");
-  await tactical.getByRole("button", { name: "Fit pitch", exact: true }).click();
+  await chooseFit(tactical, "Fit pitch");
   await expect(board).toHaveAttribute("data-frame-fit", "pitch");
-  await tactical.getByRole("button", { name: "Fit exercise", exact: true }).click();
+  await chooseFit(tactical, "Fit exercise");
   await expect(board).toHaveAttribute("data-time", "1");
   const bounds = (await board.boundingBox())!;
-  expect(bounds.width).toBeGreaterThan(780);
+  expect(bounds.width).toBeGreaterThan(200);
+  expect((bounds.width - 30) / (bounds.height - 30)).toBeCloseTo(12 / 20, 1);
   expect(bounds.height).toBeGreaterThan(320);
   expect(bounds.y + bounds.height).toBeLessThanOrEqual(page.viewportSize()!.height);
   const guidance = page.getByRole("complementary", { name: "Coaching information" });
@@ -138,7 +148,7 @@ test("separates activity, diagram and authored stages and keeps the pitch stable
   await expect(board).toHaveAttribute("data-clipped", "0");
   await expect(board).toHaveAttribute("data-cropped-details", "0");
   await expect(tactical.getByText("This attachment sits outside the activity area.", { exact: false })).toBeVisible();
-  await tactical.getByRole("button", { name: "Fit exercise", exact: true }).click();
+  await chooseFit(tactical, "Fit exercise");
   await expect(tactical.getByRole("status")).toContainText("outside view");
   await tactical.getByRole("button", { name: "Show all", exact: true }).click();
   await expect(board).toHaveAttribute("data-clipped", "0");
@@ -166,11 +176,12 @@ test("an unavailable attachment, booking or invalid snapshot never substitutes a
   expect(fixture.writes()).toBe(0);
 });
 
-test("keeps a long activity sequence in one row and reveals selection without losing keyboard focus", async ({ page }) => {
+test("keeps a long activity sequence in one row on narrow screens and reveals selection without losing keyboard focus", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 768 });
   const fixture = await viewerFixture(page, { activityCount: 12 });
   await page.goto(fixture.url);
   const sequence = page.getByRole("navigation", { name: "Activity sequence" });
-  const strip = sequence.locator(".viewer-activity-steps");
+  const strip = sequence;
   const cards = strip.getByRole("button");
   const next = page.getByRole("button", { name: "Next activity" });
   const visible = (index: number) => cards.nth(index).evaluate(card => {
@@ -198,9 +209,11 @@ test("keeps a long activity sequence in one row and reveals selection without lo
 test("header actions use the existing exact editor and copy confirmation without writing from the viewer", async ({ page }) => {
   const fixture = await viewerFixture(page);
   await page.goto(`${fixture.url}&q=Rondos&type=possession`);
-  const editor = page.getByRole("link", { name: "Edit Session" });
+  const actions = page.getByRole("button", { name: "Session actions" });
+  await actions.click();
+  const editor = page.getByRole("menuitem", { name: "Edit Session" });
   await expect(editor).toHaveAttribute("href", /\/sessions\?event=sample-4&revision=1&organization=.*&q=Rondos&type=possession/);
-  await expect(page.getByRole("button", { name: "Schedule independent copy" })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Schedule independent copy" })).toHaveCount(0);
   await editor.click();
   await expect(page.locator(".coaching-editor")).toBeVisible();
   const current = new URL(fixture.url, page.url());
@@ -209,7 +222,8 @@ test("header actions use the existing exact editor and copy confirmation without
   current.searchParams.delete("bookingRevision");
   current.searchParams.set("q", "Revised plan");
   await page.goto(current.href);
-  await page.getByRole("button", { name: "Schedule independent copy" }).click();
+  await actions.click();
+  await page.getByRole("menuitem", { name: "Schedule independent copy" }).click();
   await expect(page.getByRole("dialog", { name: "Schedule independent copy" })).toBeVisible();
   await page.getByRole("button", { name: "Close scheduling form" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -266,7 +280,7 @@ test("review D shows a framing warning and renders the exact diagram with its sa
   await page.goto(fixture.url);
   const tactical = page.getByRole("region", { name: "Tactical workspace" });
   await expect(tactical.getByText(/Activity dimensions cannot frame this diagram/)).toBeVisible();
-  await tactical.getByRole("button", { name: "Fit exercise", exact: true }).click();
+  await chooseFit(tactical, "Fit exercise");
   const board = tactical.locator(".scene-diagram");
   await expect(board).toHaveAttribute("data-frame-length", "12");
   await expect(board).toHaveAttribute("data-frame-width", "20");
@@ -275,4 +289,29 @@ test("review D shows a framing warning and renders the exact diagram with its sa
   await expect(board.locator("[data-entity-id=p6]")).toHaveAttribute("data-world-x", "3.5");
   expect(fixture.writes()).toBe(0);
   expect(fixture.snapshot).toEqual(fixture.original);
+});
+
+test("a long saved title leaves room for the activity rail and an invalid single-diagram index can be recovered", async ({ page }) => {
+  await page.setViewportSize({ width: 1056, height: 768 });
+  const longTitle = "First team transitional possession and support-play session — playing through pressure against an organised mid-block";
+  const fixture = await viewerFixture(page, { longTitle, singleAttachment:true });
+  const session = fixture.snapshot.sessions.find(item => item.id === new URL(fixture.url, "http://localhost").searchParams.get("session") && item.revision === 1)!;
+  const index = session.content.activities.findIndex(activity => activity.content.diagrams.length === 1);
+  expect(index).toBeGreaterThanOrEqual(0);
+  const url = new URL(fixture.url, "http://localhost");
+  url.searchParams.set("activity", session.content.activities[index].id);
+  url.searchParams.set("diagram", "2");
+  await page.goto(url.pathname + url.search);
+  await expect(page.getByRole("heading", { name:longTitle })).toBeVisible();
+  const board = page.getByRole("region", { name:"Tactical workspace" });
+  await expect(board.getByRole("alert")).toHaveText("The selected diagram revision is unavailable.");
+  const facts = await page.locator(".viewer-session-facts").boundingBox();
+  const rail = await page.locator(".viewer-activity-navigation").boundingBox();
+  expect(facts!.y + facts!.height).toBeLessThan(rail!.y);
+  await board.getByRole("combobox", { name:"Attached diagram" }).selectOption("0");
+  const pin = session.content.activities[index].content.diagrams[0];
+  await expect(board.locator(".scene-diagram")).toHaveAttribute("data-revision", String(pin.scene.revision));
+  await expect(board.locator(".scene-diagram")).toHaveAttribute("data-time", String(pin.representativeSeconds));
+  await expect(board.getByRole("button", { name:"Fullscreen tactical board" })).toBeFocused();
+  expect(fixture.writes()).toBe(0);
 });
