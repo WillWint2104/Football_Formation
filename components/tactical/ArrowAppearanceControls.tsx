@@ -2,6 +2,9 @@
 
 import { appearanceSchema, headShapeSchema, PAINT_LIMITS, type Appearance, type Head, type HeadShape } from "@/lib/domain/tactical-appearance";
 import { profileSchema, type Profile } from "@/lib/domain/tactical-body";
+import { arrowAppearanceDefaults, paintArrowAppearance } from "@/lib/tactical/arrow-appearance-preview";
+import type { Projection } from "@/lib/tactical/viewport";
+import { renderDrawingNode } from "./DrawingNodes";
 
 const headDefaults: Head = { shape: "classic", lengthPx: 13, widthPx: 12 };
 const outline = { color: "#18342a", opacity: 1, widthPx: 1 };
@@ -22,6 +25,20 @@ const presets = [
   { name: "Secondary run", style: { color: "#edf6ff", body: { kind: "channel", profile: "uniform", widthPx: 11, wallPx: 1.5 }, endHead: { shape: "classic", lengthPx: 19, widthPx: 17 }, outline } },
 ] satisfies { name: string; style: Partial<Appearance> }[];
 
+const presetBounds = { minX: 0, maxX: 92, minY: 0, maxY: 36 };
+const presetView: Projection = {
+  width: 92, height: 36, scale: 1, center: { x: 46, y: 18 },
+  bounds: presetBounds, target: presetBounds, padding: 8, rotation: 0,
+};
+const presetArrow = { kind: "arrow", movement: "pass", from: { x: 9, y: 22 }, to: { x: 83, y: 14 } } as const;
+const visualPresets = presets.map(({ name, style }) => {
+  const appearance = appearanceSchema.parse({ ...arrowAppearanceDefaults("pass"), ...style });
+  return { name, appearance, preview: paintArrowAppearance(presetArrow, appearance, presetView, false) };
+});
+const bodyChoices = [
+  ["stroke", "Stroke"], ["ribbon", "Ribbon"], ["channel", "Hollow"],
+] as const;
+
 function Range({ label, value, min = 0, max = 100, step = 1, unit = "px", change }: {
   label: string; value: number; min?: number; max?: number; step?: number; unit?: string; change: (value: number) => void;
 }) {
@@ -38,21 +55,24 @@ function Colour({ label, value, change }: { label: string; value: string; change
   </span></label>;
 }
 
-function HeadControls({ label, head, change }: { label: string; head: Head | null; change: (value: Head | null) => void }) {
-  return <details className="arrow-appearance-section">
-    <summary>{label} arrowhead <span>{head ? heads[head.shape] : "None"}</span></summary>
-    <label>Shape<select aria-label={label + " head shape"} value={head?.shape ?? ""} onChange={e => {
-      const shape = e.currentTarget.value;
-      change(shape ? { ...headDefaults, ...head, shape: headShapeSchema.parse(shape) } : null);
-    }}>
-      <option value="">None</option>
-      {headShapeSchema.options.map(shape => <option key={shape} value={shape}>{heads[shape]}</option>)}
-    </select></label>
-    {head && <>
-      <Range label={label + " head length"} value={head.lengthPx} min={PAINT_LIMITS.headLengthPx[0]} max={PAINT_LIMITS.headLengthPx[1]} change={lengthPx => change({ ...head, lengthPx })} />
-      <Range label={label + " head width"} value={head.widthPx} min={PAINT_LIMITS.headWidthPx[0]} max={PAINT_LIMITS.headWidthPx[1]} change={widthPx => change({ ...head, widthPx })} />
-    </>}
-  </details>;
+type HeadControlProps = { label: "Start" | "End"; head: Head | null; change: (value: Head | null) => void };
+
+function HeadShapeControl({ label, head, change }: HeadControlProps) {
+  return <label>{label} arrowhead<select aria-label={label + " head shape"} value={head?.shape ?? ""} onChange={e => {
+    const shape = e.currentTarget.value;
+    change(shape ? { ...headDefaults, ...head, shape: headShapeSchema.parse(shape) } : null);
+  }}>
+    <option value="">None</option>
+    {headShapeSchema.options.map(shape => <option key={shape} value={shape}>{heads[shape]}</option>)}
+  </select></label>;
+}
+
+function HeadDimensions({ label, head, change }: HeadControlProps) {
+  if (!head) return null;
+  return <div className="arrow-appearance-pair">
+    <Range label={label + " head length"} value={head.lengthPx} min={PAINT_LIMITS.headLengthPx[0]} max={PAINT_LIMITS.headLengthPx[1]} change={lengthPx => change({ ...head, lengthPx })} />
+    <Range label={label + " head width"} value={head.widthPx} min={PAINT_LIMITS.headWidthPx[0]} max={PAINT_LIMITS.headWidthPx[1]} change={widthPx => change({ ...head, widthPx })} />
+  </div>;
 }
 
 export function ArrowAppearanceControls({ appearance, defaults, onChange }: {
@@ -64,42 +84,60 @@ export function ArrowAppearanceControls({ appearance, defaults, onChange }: {
     const validated = appearanceSchema.safeParse({ ...style, ...fields });
     if (validated.success) onChange(validated.data);
   }
-  const activePreset = presets.findIndex(preset => JSON.stringify(appearanceSchema.parse({ ...defaults, ...preset.style })) === JSON.stringify(style));
+  const styleKey = appearance && JSON.stringify(appearance);
+  const start = { label: "Start", head: style.startHead, change: (startHead: Head | null) => update({ startHead }) } as const;
+  const end = { label: "End", head: style.endHead, change: (endHead: Head | null) => update({ endHead }) } as const;
+  const effectCount = [style.outline, style.shadow, style.halo].filter(Boolean).length;
   return <section className="arrow-appearance" aria-label="Arrow appearance">
-    <header><h3>Arrow appearance</h3><button type="button" disabled={!appearance} onClick={() => onChange(undefined)}>Reset appearance</button></header>
-    <label>Preset<select value={appearance && activePreset >= 0 ? String(activePreset) : ""} onChange={e => {
-      if (e.currentTarget.value === "") return;
-      const preset = presets[Number(e.currentTarget.value)];
-      if (preset) onChange(appearanceSchema.parse({ ...defaults, ...preset.style }));
-    }}>
-      <option value="" disabled>{appearance ? "Custom appearance" : "Diagram default"}</option>
-      {presets.map((preset, index) => <option key={preset.name} value={index}>{preset.name}</option>)}
-    </select></label>
-    <Colour label="Arrow colour" value={style.color} change={color => update({ color })} />
-    <label>Body<select aria-label="Arrow body" value={body?.kind ?? "stroke"} onChange={e => {
-      const kind = e.currentTarget.value;
-      const profile = body?.profile ?? "uniform", widthPx = body?.widthPx ?? 12;
-      update({ body: kind === "channel" ? { kind, profile, widthPx, wallPx: 1.5 } : kind === "ribbon" ? { kind, profile, widthPx } : null });
-    }}>
-      <option value="stroke">Stroke</option><option value="ribbon">Filled ribbon</option><option value="channel">Hollow channel</option>
-    </select></label>
-    {body ? <>
-      <label>Width profile<select value={body.profile} onChange={e => update({ body: { ...body, profile: e.currentTarget.value as Profile } })}>
+    <header><h3>Arrow appearance</h3><button type="button" aria-label="Reset appearance" disabled={!appearance} onClick={() => onChange(undefined)}>Reset</button></header>
+    <fieldset className="arrow-preset-gallery">
+      <legend>Presets</legend>
+      <div className="arrow-preset-grid">
+        {visualPresets.map(preset => <button key={preset.name} type="button"
+          aria-pressed={styleKey === JSON.stringify(preset.appearance)} onClick={() => onChange(preset.appearance)}>
+          <svg viewBox="0 0 92 36" aria-hidden="true" focusable="false">{preset.preview.map(renderDrawingNode)}</svg>
+          <span>{preset.name}</span>
+        </button>)}
+      </div>
+    </fieldset>
+    <fieldset className="arrow-body-selector">
+      <legend>Arrow body</legend>
+      <div>
+        {bodyChoices.map(([kind, label]) => <label key={kind}>
+          <input type="radio" name="arrow-body-treatment" checked={(body?.kind ?? "stroke") === kind} onChange={() => {
+            const profile = body?.profile ?? "uniform", widthPx = body?.widthPx ?? 12;
+            update({ body: kind === "channel" ? { kind, profile, widthPx, wallPx: 1.5 } : kind === "ribbon" ? { kind, profile, widthPx } : null });
+          }} />
+          <span>{label}</span>
+        </label>)}
+      </div>
+    </fieldset>
+    <div className="arrow-appearance-pair">
+      <Colour label="Arrow colour" value={style.color} change={color => update({ color })} />
+      {body
+        ? <Range label="Body thickness" value={body.widthPx} min={1} max={24} step={.5} change={widthPx => update({ body: { ...body, widthPx } })} />
+        : <Range label="Stroke thickness" value={style.strokeWidthPx} min={PAINT_LIMITS.strokePx[0]} max={PAINT_LIMITS.strokePx[1]} step={.5} change={strokeWidthPx => update({ strokeWidthPx })} />}
+    </div>
+    <div className="arrow-appearance-pair">
+      {body ? <label>Width profile<select value={body.profile} onChange={e => update({ body: { ...body, profile: e.currentTarget.value as Profile } })}>
         {profileSchema.options.map(profile => <option key={profile} value={profile}>{profile[0].toUpperCase() + profile.slice(1)}</option>)}
-      </select></label>
-      <Range label="Body thickness" value={body.widthPx} min={1} max={24} step={.5} change={widthPx => update({ body: { ...body, widthPx } })} />
-      {body.kind === "channel" && <Range label="Channel wall thickness" value={body.wallPx} min={.75} max={4} step={.25} change={wallPx => update({ body: { ...body, wallPx } })} />}
-    </> : <>
-      <label>Line pattern<select value={style.pattern} onChange={e => update({ pattern: e.currentTarget.value as Appearance["pattern"] })}>
+      </select></label> : <label>Line pattern<select value={style.pattern} onChange={e => update({ pattern: e.currentTarget.value as Appearance["pattern"] })}>
         {Object.entries(patterns).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select></label>
-      <Range label="Stroke thickness" value={style.strokeWidthPx} min={PAINT_LIMITS.strokePx[0]} max={PAINT_LIMITS.strokePx[1]} step={.5} change={strokeWidthPx => update({ strokeWidthPx })} />
-    </>}
-    <Range label="Arrow opacity" value={Math.round(style.opacity * 100)} unit="%" change={value => update({ opacity: value / 100 })} />
-    <HeadControls label="Start" head={style.startHead} change={startHead => update({ startHead })} />
-    <HeadControls label="End" head={style.endHead} change={endHead => update({ endHead })} />
+      </select></label>}
+      <Range label="Arrow opacity" value={Math.round(style.opacity * 100)} unit="%" change={value => update({ opacity: value / 100 })} />
+    </div>
+    <div className="arrow-appearance-pair">
+      <HeadShapeControl {...start} />
+      <HeadShapeControl {...end} />
+    </div>
+    {(style.startHead || style.endHead || body?.kind === "channel") && <details className="arrow-appearance-section">
+      <summary>Arrow dimensions</summary>
+      <HeadDimensions {...start} />
+      <HeadDimensions {...end} />
+      {body?.kind === "channel" && <Range label="Channel wall thickness" value={body.wallPx} min={.75} max={4} step={.25} change={wallPx => update({ body: { ...body, wallPx } })} />}
+    </details>}
     <details className="arrow-appearance-section">
-      <summary>Effects <span>{[style.outline, style.shadow, style.halo].filter(Boolean).length} active</span></summary>
+      <summary>Advanced effects <span>{effectCount} active</span></summary>
       <label className="editor-check"><input type="checkbox" checked={!!style.outline} onChange={e => update({ outline: e.currentTarget.checked ? outline : null })} />Contrast outline</label>
       {style.outline && <>
         <Colour label="Outline colour" value={style.outline.color} change={color => update({ outline: { ...style.outline!, color } })} />
