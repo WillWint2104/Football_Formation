@@ -1,0 +1,30 @@
+@media screen {
+  .decision-pilot .flex-panel-switch {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .decision-pilot .decision-controls {
+    display: grid;
+    gap: 8px;
+    padding: 2px 0 12px;
+  }
+  .decision-pilot .decision-controls h3,
+  .decision-pilot .decision-controls p {
+    margin: 0;
+  }
+  .decision-pilot .decision-controls p {
+    overflow-wrap: anywhere;
+  }
+  .decision-pilot .decision-controls > label { margin: 2px 0; }
+  .decision-pilot .decision-controls select {
+    width: 100%;
+    min-width: 0;
+  }
+  .decision-pilot .decision-controls .decision-checkbox {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    column-gap: 7px;
+    margin-block: 4px 8px;
+  }
+  .decision-pilot .decision-checkbox input { width: auto; margin: 0; }
+}

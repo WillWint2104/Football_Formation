@@ -2,7 +2,7 @@ import type { SvgNode } from "./drawing";
 import { worldToScreen, type Projection } from "./viewport";
 import type { Head, StrokeAppearance } from "../domain/tactical-appearance";
 import { controls, divide } from "./path-geometry";
-import type { Point, PathSegment, TacticalPath } from "../domain/tactical-path";
+import type { Point, TacticalPath } from "../domain/tactical-path";
 import { bodyLimits, profileWidth, type Body } from "../domain/tactical-body";
 import { compactAppearance, displayHead, resolvePathPaint } from "./path-paint";
 
@@ -121,7 +121,7 @@ function renderRun(run: Run, view: Projection, scale: number, compact: boolean, 
   const straight = span;
   const sharpTurn = body && "profile" in body && hasUnsafeTurn(span, body.widthPx * scale / 2);
   const fallback = (reason: string) => renderRun({ ...run, body: null }, view, scale, compact, false, separateCasing).map((mark, i) =>
-    inspectOutline && i === 0 ? { ...mark, attrs: { ...mark.attrs, "data-flex-fallback": reason } } : mark);
+    (inspectOutline || separateCasing) && i === 0 ? { ...mark, attrs: { ...mark.attrs, "data-flex-fallback": reason } } : mark);
   if (sharpTurn) return fallback("tight-turn");
   if (body?.kind === "wave" || body?.kind === "loft") {
     const shape = body;
@@ -300,8 +300,12 @@ export function paintBodies(path: TacticalPath, view: Projection, scale: number,
       stack.push(edge.to);
     }
   }
-  const rootEdge = outgoing.get(path.root)![0]?.id;
-  const joins = inspectOutline && path.options.length > 1;
+  const rootEdges = outgoing.get(path.root)!;
+  const rootEdge = rootEdges[0]?.id;
+  const rootFork = rootEdges.length > 1;
+  const joins = path.options.length > 1;
+  const authoredOpacity = path.segments.map(edge => edgePlans.get(edge.id)!.ink.opacity);
+  const commonOpacity = authoredOpacity.every(alpha => alpha === authoredOpacity[0]) ? authoredOpacity[0] : undefined;
   const runs: SvgNode[] = [];
   const fallbackEdges = new Set<string>();
   for (const item of edgePlans.values()) {
@@ -319,7 +323,7 @@ export function paintBodies(path: TacticalPath, view: Projection, scale: number,
       last = candidate;
     }
     const children = renderRun({ p, prefix: prefix.get(item.edge.from)!, ink: item.ink, body: item.body,
-      start: item.edge.id === rootEdge ? displayHead(path.appearance.startHead, scale, compact) : null,
+      start: !rootFork && item.edge.id === rootEdge ? displayHead(path.appearance.startHead, scale, compact) : null,
       end: terminals.has(last.edge.to) ? last.ink.endHead : null,
       startTangent: item.startTangent, endTangent: last.endTangent }, view, scale, compact, inspectOutline, joins);
     if (joins && children.some(child => child.attrs["data-flex-fallback"])) for (const id of ids) fallbackEdges.add(id);
@@ -328,38 +332,40 @@ export function paintBodies(path: TacticalPath, view: Projection, scale: number,
   }
   if (!joins) return runs;
 
-  for (const [id] of nodes) {
-    const children = outgoing.get(id)!.filter(edge => shown.has(edge.to));
-    if (children.length < 2) continue;
+  const joints: SvgNode[] = [];
+  for (const [id, node] of nodes) {
     const stem = incoming.get(id);
-    const ink = edgePlans.get((stem ?? children[0]).id)!.ink;
+    if (!stem || !shown.has(id) || outgoing.get(id)!.length < 2) continue;
+    const { ink, body } = edgePlans.get(stem.id)!;
     if (!ink.opacity) continue;
-    const atEnd = (edge: PathSegment, end: boolean) => {
-      const plan = edgePlans.get(edge.id)!;
-      return !fallbackEdges.has(edge.id) && plan.body && "profile" in plan.body
-        ? profileWidth(plan.body.profile, plan.body.widthPx * scale, Number(end)) : plan.ink.strokeWidthPx * scale;
-    };
-    // One rounded patch closes the run boundaries at a fork. Hollow channels keep their
-    // transparent shafts, with a short solid transition at the shared junction.
-    const radius = Math.max(...children.map(edge => atEnd(edge, false)), stem ? atEnd(stem, true) : 0) / 2;
-    const at = worldToScreen(nodes.get(id)!.position, view);
+    // The incoming stem owns the join even when only one of its destinations is revealed.
+    const width = !fallbackEdges.has(stem.id) && body && "profile" in body
+      ? profileWidth(body.profile, body.widthPx * scale, 1) : ink.strokeWidthPx * scale;
+    const at = worldToScreen(node.position, view);
     const color = compact && ink.body?.kind === "channel" ? shade(ink.color, "#ffffff", 0.24) : ink.color;
-    const patch: SvgNode = { tag: "circle", attrs: { cx: at.x, cy: at.y, r: radius,
+    const patch: SvgNode = { tag: "circle", attrs: { cx: at.x, cy: at.y, r: width / 2,
       fill: color, ...casing(ink, scale), "data-branch-junction": id } };
-    runs.push({ tag: "g", attrs: { opacity: ink.opacity }, children: bodyEffects([patch], ink, scale) });
+    joints.push({ tag: "g", attrs: { opacity: ink.opacity }, children: bodyEffects([patch], ink, scale) });
   }
-  return compositeBranchRuns(runs);
+  const start = rootFork && shown.has(path.root) && displayHead(path.appearance.startHead, scale, compact);
+  if (start) {
+    const first = edgePlans.get(rootEdges[0].id)!;
+    const ink = path.appearance;
+    const head = marker(first.p[0], first.startTangent, start, scale, first.length * .54);
+    if (ink.opacity && head.length > .15)
+      runs.push({ tag: "g", attrs: { opacity: ink.opacity }, children: bodyEffects(arrowMark(head, ink.color, scale), ink, scale) });
+  }
+  return compositeBranchRuns([...joints, ...runs], start && path.appearance.opacity !== commonOpacity ? undefined : commonOpacity);
 }
 
 
 
 /** Paint casings and effects behind every face so fork caps cannot cut across another run. */
-function compositeBranchRuns(runs: SvgNode[]): SvgNode[] {
-  const sameOpacity = runs.every(run => run.attrs.opacity === runs[0]?.attrs.opacity);
-  const groupAlpha = sameOpacity ? Number(runs[0]?.attrs.opacity ?? 1) : 1;
+function compositeBranchRuns(runs: SvgNode[], commonOpacity: number | undefined): SvgNode[] {
+  const groupAlpha = commonOpacity ?? 1;
   const effects = new Map<string, SvgNode>(), casings: SvgNode[] = [], faces: SvgNode[] = [];
   for (const run of runs) {
-    const opacity = sameOpacity ? 1 : Number(run.attrs.opacity);
+    const opacity = commonOpacity === undefined ? Number(run.attrs.opacity) : 1;
     const face: SvgNode[] = [], rim: SvgNode[] = [];
     const pass = new Map<string, number>();
     for (const child of run.children ?? []) {

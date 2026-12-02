@@ -75,21 +75,23 @@ function HeadDimensions({ label, head, change }: HeadControlProps) {
   </div>;
 }
 
-export function ArrowAppearanceControls({ appearance, defaults, onChange }: {
-  appearance?: Appearance; defaults: Appearance; onChange: (value: Appearance | undefined) => void;
+export function ArrowAppearanceControls({ appearance, defaults, onChange, scoped }: {
+  appearance?: Appearance; defaults: Appearance; onChange: (value: Appearance | undefined, fields?: Partial<Appearance>) => void;
+  scoped?: { overridden: boolean; wholePath: boolean; terminal: boolean };
 }) {
   const style = appearance ?? defaults;
   const body = style.body?.kind === "ribbon" || style.body?.kind === "channel" ? style.body : null;
   function update(fields: Partial<Appearance>) {
     const validated = appearanceSchema.safeParse({ ...style, ...fields });
-    if (validated.success) onChange(validated.data);
+    if (validated.success) onChange(validated.data, fields);
   }
   const styleKey = appearance && JSON.stringify(appearance);
   const start = { label: "Start", head: style.startHead, change: (startHead: Head | null) => update({ startHead }) } as const;
   const end = { label: "End", head: style.endHead, change: (endHead: Head | null) => update({ endHead }) } as const;
   const effectCount = [style.outline, style.shadow, style.halo].filter(Boolean).length;
   return <section className="arrow-appearance" aria-label="Arrow appearance">
-    <header><h3>Arrow appearance</h3><button type="button" aria-label="Reset appearance" disabled={!appearance} onClick={() => onChange(undefined)}>Reset</button></header>
+    <header><h3>Arrow appearance</h3><button type="button" aria-label={scoped && !scoped.wholePath ? "Reset to inherited" : "Reset appearance"}
+      disabled={scoped ? !scoped.overridden : !appearance} onClick={() => onChange(undefined)}>{scoped && !scoped.wholePath ? "Reset to inherited" : "Reset"}</button></header>
     <fieldset className="arrow-preset-gallery">
       <legend>Presets</legend>
       <div className="arrow-preset-grid">
@@ -127,13 +129,13 @@ export function ArrowAppearanceControls({ appearance, defaults, onChange }: {
       <Range label="Arrow opacity" value={Math.round(style.opacity * 100)} unit="%" change={value => update({ opacity: value / 100 })} />
     </div>
     <div className="arrow-appearance-pair">
-      <HeadShapeControl {...start} />
-      <HeadShapeControl {...end} />
+      {(!scoped || scoped.wholePath) && <HeadShapeControl {...start} />}
+      {(!scoped || scoped.terminal) && <HeadShapeControl {...end} />}
     </div>
     {(style.startHead || style.endHead || body?.kind === "channel") && <details className="arrow-appearance-section">
       <summary>Arrow dimensions</summary>
-      <HeadDimensions {...start} />
-      <HeadDimensions {...end} />
+      {(!scoped || scoped.wholePath) && <HeadDimensions {...start} />}
+      {(!scoped || scoped.terminal) && <HeadDimensions {...end} />}
       {body?.kind === "channel" && <Range label="Channel wall thickness" value={body.wallPx} min={.75} max={4} step={.25} change={wallPx => update({ body: { ...body, wallPx } })} />}
     </details>}
     <details className="arrow-appearance-section">

@@ -2,7 +2,7 @@ import type { Appearance } from "../domain/tactical-appearance";
 import type { TacticalPath } from "../domain/tactical-path";
 import type { ArrowAnnotation } from "./authoring";
 import { paintBodies } from "./path-bodies";
-import { paintPath } from "./path-paint";
+import { paintPath, usesPathBody } from "./path-paint";
 import { screenCoachingPalette } from "./screen-presentation";
 import type { Projection } from "./viewport";
 import { straightFlexGeometry, type FlexGeometry } from "./flex-geometry";
@@ -29,8 +29,10 @@ export function asArrowPath(arrow: ArrowAnnotation, appearance: Appearance, geom
   return { kind: "path", movement: arrow.movement, appearance, ...geometry };
 }
 
-export function paintArrowAppearance(arrow: ArrowAnnotation, appearance: Appearance, view: Projection, compact: boolean, geometry?: FlexGeometry) {
+export function paintArrowAppearance(arrow: ArrowAnnotation, appearance: Appearance, view: Projection, compact: boolean, geometry?: FlexGeometry, reveal?: readonly string[]) {
   const path = asArrowPath(arrow, appearance, geometry);
   const scale = compact ? .54 : 1;
-  return (appearance.body || geometry && geometry.options.length > 1) ? paintBodies(path, view, scale, compact, undefined, !!geometry) : paintPath(path, view, undefined, false, scale, compact);
+  return usesPathBody(path) || path.options.length > 1
+    ? paintBodies(path, view, scale, compact, reveal, !!geometry)
+    : paintPath(path, view, reveal, false, scale, compact);
 }

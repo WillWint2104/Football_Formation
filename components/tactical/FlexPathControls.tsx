@@ -5,7 +5,7 @@ import { pathIndex, type PathNode, type PathSegment, type Point } from "@/lib/do
 import { flexBranchAnchor, flexHandlePosition, flexOptionSegments, MAX_FLEX_NODES, type FlexGeometry, type FlexHandle } from "@/lib/tactical/flex-geometry";
 import { worldToScreen, type Projection } from "@/lib/tactical/viewport";
 
-export type FlexScope = "path" | "point" | "segment" | `option:${string}`;
+export type FlexScope = "path" | "point" | "segment" | "shared" | `option:${string}`;
 
 export function flexPointLabel(path: FlexGeometry, id: string) {
   if (id === path.root) return "Start";
@@ -19,7 +19,7 @@ export function flexPointLabel(path: FlexGeometry, id: string) {
 }
 
 type BranchControls = {
-  scope: FlexScope; scopeLabel: string; onScope: (scope: FlexScope) => void; onBranch: () => void; onDeleteOption: () => void;
+  scope: FlexScope; scopeLabel: string; sharedScope?: boolean; limitFeedback?: boolean; onScope: (scope: FlexScope) => void; onBranch: () => void; onDeleteOption: () => void;
 };
 
 export function FlexPathControls({ path, node, edge, onPoint, onSegment, onAdd, onMode, onRemove, onKind, branching }: {
@@ -37,6 +37,7 @@ export function FlexPathControls({ path, node, edge, onPoint, onSegment, onAdd, 
   return <section className="flex-properties" aria-label="Path geometry">
     {branching && <label>Selection scope<select value={branching.scope} onChange={e => branching.onScope(e.currentTarget.value as FlexScope)}>
       <option value="path">Entire path</option>
+      {branching.sharedScope && <option value="shared">Shared stem</option>}
       <option value="segment">Segment</option>
       <option value="point">Point</option>
       {path.options.map((o, i) => <option key={o.id} value={"option:" + o.id}>{o.label ?? `Option ${i + 1}`}</option>)}
@@ -66,6 +67,11 @@ export function FlexPathControls({ path, node, edge, onPoint, onSegment, onAdd, 
       {path.options.length > 1 && branching.scope.startsWith("option:") &&
         <button type="button" onClick={branching.onDeleteOption}>Remove option</button>}
     </div>}
+    {branching?.limitFeedback && <p className="calendar-muted" aria-label="Path complexity">
+      {path.nodes.length} of {MAX_FLEX_NODES} points used across the path.
+      {path.nodes.length >= MAX_FLEX_NODES ? " Remove a flex point or option to add more." :
+        !canBranch && anchor ? " Select an existing junction or flex point to branch with one free point." : ""}
+    </p>}
     <p className="calendar-muted">{branching && path.options.length > 1
       ? "Click a route to select it. Drag a destination or control to edit its branch. Double-click a segment to add a point."
       : "Double-click a route to add a point. Drag a handle to reshape it or drag the route to move it."}</p>

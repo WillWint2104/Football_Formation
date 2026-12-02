@@ -20,7 +20,7 @@ export function Header() {
   const sessions = pathname === "/sessions";
   const sessionViewer = pathname === "/sessions/view";
   const designer = pathname === "/session-designer";
-  const tacticalEditor = pathname === "/tactical-editor" || process.env.NODE_ENV === "development" && ["/c7d-arrow-appearance", "/c7e-flexible-path", "/c7f-branching-path"].includes(pathname);
+  const tacticalEditor = pathname === "/tactical-editor" || process.env.NODE_ENV === "development" && ["/c7d-arrow-appearance", "/c7e-flexible-path", "/c7f-branching-path", "/c7g-decision-appearance"].includes(pathname);
   const authoring = designer || tacticalEditor;
   const programmeHeader = (programme || sessions || sessionViewer || authoring) && <header className={`programme-frame-header${programme || authoring || sessionViewer ? " calendar-frame-header" : ""}${authoring ? " authoring-frame-header" : ""}${sessions ? " session-frame-header" : ""}${sessionViewer ? " viewer-frame-header" : ""}`}>
     <Link href="/calendar" className="programme-frame-brand" aria-label="Football Formation Calendar"><span className="programme-brand-shield"><Shield aria-hidden="true" /><b aria-hidden="true">F</b></span>{programme || sessionViewer || authoring ? <span>Football Formation</span> : <span>FOOTBALL<br />FORMATION</span>}</Link>

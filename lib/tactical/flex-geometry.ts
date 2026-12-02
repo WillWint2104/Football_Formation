@@ -1,7 +1,7 @@
 import { pathIndex, type PathNode, type PathSegment, type Point, type TacticalPath } from "../domain/tactical-path";
 import { controls, divide } from "./path-geometry";
 
-export type FlexGeometry = Pick<TacticalPath, "root" | "nodes" | "segments" | "options">;
+export type FlexGeometry = Pick<TacticalPath, "root" | "nodes" | "segments" | "options" | "sharedAppearance" | "segmentOverrides">;
 export type FlexPaths = Readonly<Record<string, FlexGeometry>>;
 export type FlexHandle = { kind: "node"; id: string } | { kind: "control"; id: string; side: "from" | "to" };
 export const MAX_FLEX_NODES = 16;
@@ -37,8 +37,11 @@ export function insertFlexPoint(path: FlexGeometry, edgeId: string, t: number, n
   const point: PathNode = { id: nodeId, position: left[3], point: edge.kind === "cubic" ? "smooth" : "corner" };
   const a = { id: edge.id, kind: "line", from: edge.from, to: nodeId } as const;
   const b = { id: edgeAfterId, kind: "line", from: nodeId, to: edge.to } as const;
+  const overrides = path.segmentOverrides;
+  const override = overrides?.find(item => item.segment === edge.id);
   return {
-    ...path, nodes: path.nodes.flatMap(n => n.id === edge.from ? [n, point] : [n]),
+    ...path, ...(overrides && override && { segmentOverrides: [...overrides, { ...override, segment: b.id }] }),
+    nodes: path.nodes.flatMap(n => n.id === edge.from ? [n, point] : [n]),
     segments: path.segments.flatMap(s => s.id === edge.id ? [edge.kind === "line" ? a : cubic(a, left),
       edge.kind === "line" ? b : cubic(b, right)] : [s]),
   };
@@ -134,8 +137,12 @@ export function removeFlexPoint(path: FlexGeometry, id: string): FlexGeometry {
   const line = { id: a.id, from: a.from, to: b.to, kind: "line" } as const;
   const controlA = segmentControls(path, a), controlB = segmentControls(path, b);
   const joined = a.kind === "line" && b.kind === "line" ? line : cubic(line, [controlA[0], controlA[1], controlB[2], controlB[3]]);
+  const styleBefore = path.segmentOverrides?.some(item => item.segment === a.id);
+  const overrides = path.segmentOverrides?.flatMap(item => item.segment !== b.id ? [item]
+    : styleBefore ? [] : [{ ...item, segment: a.id }]);
   return { ...path, nodes: path.nodes.filter(n => n.id !== id),
-    segments: path.segments.filter(s => s.id !== b.id).map(s => s.id === a.id ? joined : s) };
+    segments: path.segments.filter(s => s.id !== b.id).map(s => s.id === a.id ? joined : s),
+    ...(path.segmentOverrides && { segmentOverrides: overrides?.length ? overrides : undefined }) };
 }
 
 /** Each edge occurs in the root-to-leaf chains reachable through it. */
@@ -199,9 +206,12 @@ export function removeFlexOption(path: FlexGeometry, id: string): FlexGeometry {
     if (!parent) break;
     node = parent.from;
   }
+  const segments = path.segments.filter(edge => !pruned.has(edge.to));
+  const ids = new Set(segments.map(edge => edge.id));
+  const overrides = path.segmentOverrides?.filter(item => ids.has(item.segment));
   return {
-    ...path, nodes: path.nodes.filter(node => !pruned.has(node.id)),
-    segments: path.segments.filter(edge => !pruned.has(edge.to)),
+    ...path, nodes: path.nodes.filter(node => !pruned.has(node.id)), segments,
     options: path.options.filter(item => item.id !== id),
+    ...(path.segmentOverrides && { segmentOverrides: overrides?.length ? overrides : undefined }),
   };
 }
