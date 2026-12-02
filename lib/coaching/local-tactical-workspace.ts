@@ -8,7 +8,7 @@ export const LOCAL_TACTICAL_ORG = "c7h-local-coaching";
 const DATABASE = "football-formation.c7h.isolated";
 const STORE = "workspace";
 const KEY = "coaching";
-type SavedWorkspace = { current: CalendarSnapshot; previous: CalendarSnapshot | null };
+type SavedWorkspace = { current: CalendarSnapshot; previous: CalendarSnapshot | null; recoveredReadOnly?: true };
 
 export function isLocalTacticalHost(host: string) {
   return host === "127.0.0.1" || host === "localhost" || host === "[::1]";
@@ -93,7 +93,10 @@ async function transact<T, RecordType = SavedWorkspace>(mode: IDBTransactionMode
 }
 
 export function loadLocalTacticalWorkspace() {
-  return transact("readonly", saved => ({ value: saved === undefined ? localTacticalWorkspace() : checkedLocalSnapshot(saved.current) }));
+  return transact("readonly", saved => ({ value: {
+    snapshot: saved === undefined ? localTacticalWorkspace() : checkedLocalSnapshot(saved.current),
+    recoveredReadOnly: saved?.recoveredReadOnly === true,
+  } }));
 }
 
 export function loadPreviousTacticalSnapshot() {
@@ -102,6 +105,7 @@ export function loadPreviousTacticalSnapshot() {
 
 export function commitLocalTacticalWorkspace(base: CalendarSnapshot, bundle: DomainBundle) {
   return transact("readwrite", saved => {
+    if (saved?.recoveredReadOnly) throw new Error("Recovered history is read only. Continue in an independent workspace using a verified backup.");
     const current = saved === undefined ? localTacticalWorkspace() : checkedLocalSnapshot(saved.current);
     const next = nextLocalSnapshot(current, base, bundle);
     return { value: next, write: { current: next, previous: current } };
@@ -110,14 +114,14 @@ export function commitLocalTacticalWorkspace(base: CalendarSnapshot, bundle: Dom
 
 /** Recovery is explicit, applies only to unreadable current data, and retains the damaged record. */
 export function recoverPreviousTacticalSnapshot() {
-  return transact("readwrite", saved => {
+  return transact<CalendarSnapshot>("readwrite", saved => {
     if (!saved?.previous) throw new Error("No verified previous snapshot exists.");
     let healthy = true;
     try { checkedLocalSnapshot(saved.current); } catch { healthy = false; }
     if (healthy) throw new Error("The current snapshot is valid. Download the prior version or import it into an independent workspace instead.");
     const previous = checkedLocalSnapshot(saved.previous);
     const next = checkedLocalSnapshot({ ...previous, version: previous.version + 2 });
-    return { value: next, write: { current: next, previous }, quarantine: saved };
+    return { value: next, write: { current: next, previous, recoveredReadOnly: true }, quarantine: saved };
   });
 }
 

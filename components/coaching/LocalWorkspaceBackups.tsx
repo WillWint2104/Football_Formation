@@ -14,7 +14,7 @@ function download(snapshot: CalendarSnapshot) {
 }
 
 export function LocalWorkspaceBackups() {
-  const { snapshot, blocked, loading, busy, dirty, commit, reload } = useCoaching();
+  const { snapshot, blocked, loading, busy, dirty, commit, reload, localTactical } = useCoaching();
   const [message, setMessage] = useState(""), [working, setWorking] = useState(false);
   const disabled = working || busy || loading || dirty;
   async function run(operation: () => Promise<void>) {
@@ -24,14 +24,14 @@ export function LocalWorkspaceBackups() {
   }
   return <details className="calendar-connection"><summary>Local coaching backups</summary>
     <p>Downloads include exact sessions, scenes and historical revisions. Import requires a verified backup that retains this workspace’s saved history.</p>
-    <button type="button" disabled={disabled || blocked} onClick={() => void run(async () => download(snapshot))}>Download local snapshot</button>
+    <button type="button" disabled={disabled || !localTactical} onClick={() => void run(async () => download(snapshot))}>Download local snapshot</button>
     <button type="button" disabled={disabled} onClick={() => void run(async () => {
       const previous = await loadPreviousTacticalSnapshot();
       if (!previous) throw new Error("No verified previous snapshot exists.");
       download(previous);
     })}>Download previous snapshot</button>
-    {blocked && <button type="button" disabled={disabled} onClick={() => {
-      if (!window.confirm("Recover the last valid snapshot if the current record is unreadable? The damaged record will be retained separately.")) return;
+    {blocked && !localTactical && <button type="button" disabled={disabled} onClick={() => {
+      if (!window.confirm("Open the last valid snapshot in read-only recovery? The damaged record will be retained separately.")) return;
       void run(async () => { await recoverPreviousTacticalSnapshot(); await reload(); setMessage("Previous valid snapshot recovered."); });
     }}>Recover previous snapshot</button>}
     <label>Import local snapshot<input type="file" disabled={disabled || blocked} accept=".json,application/json" onChange={event => {

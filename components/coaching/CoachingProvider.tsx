@@ -53,12 +53,13 @@ export function CoachingProvider({ children, localTactical = false }: { children
       try {
         if (localTactical) {
           if (!isLocalTacticalHost(window.location.hostname)) throw new Error("The local tactical workspace requires a loopback origin.");
-          const loaded = await loadLocalTacticalWorkspace();
+          const { snapshot: loaded, recoveredReadOnly } = await loadLocalTacticalWorkspace();
           if (token !== generation.current) return;
           setOrganizations([{ id: LOCAL_TACTICAL_ORG, name: "Local coaching workspace", version: loaded.version }]);
           setOrganization(LOCAL_TACTICAL_ORG);
           replace(loaded); setMode("local"); setScope(s => s + 1);
-          setMessage(`Loaded local coaching snapshot v${loaded.version}.`);
+          setBlocked(recoveredReadOnly);
+          setMessage(recoveredReadOnly ? "Recovered snapshot · read only. Download it to open an independent copy." : `Loaded local coaching snapshot v${loaded.version}.`);
           return;
         }
         const choices = await loadOrganizations();
@@ -93,10 +94,11 @@ export function CoachingProvider({ children, localTactical = false }: { children
     try {
       if (localTactical) {
         if (id && id !== LOCAL_TACTICAL_ORG) throw new Error("Local organisation mismatch.");
-        const loaded = await loadLocalTacticalWorkspace();
+        const { snapshot: loaded, recoveredReadOnly } = await loadLocalTacticalWorkspace();
         if (token !== generation.current) return;
         replace(loaded); setMode("local"); setOrganization(LOCAL_TACTICAL_ORG);
-        setMessage(`Loaded local coaching snapshot v${loaded.version}.`);
+        setBlocked(recoveredReadOnly);
+        setMessage(recoveredReadOnly ? "Recovered snapshot · read only. Download it to open an independent copy." : `Loaded local coaching snapshot v${loaded.version}.`);
         return;
       }
       let chosen = id;
@@ -113,7 +115,7 @@ export function CoachingProvider({ children, localTactical = false }: { children
       setMessage(containsReadOnlyScenes(loaded.bundle.scenes) ? READ_ONLY_SCENE_MESSAGE : `Loaded saved organisation snapshot v${loaded.version}.`);
     } catch (error) {
       if (token === generation.current) {
-        if (localTactical) { replace(rejectedSnapshot()); setBlocked(true); }
+        if (localTactical) { replace(rejectedSnapshot()); setOrganization(""); setBlocked(true); }
         if (error instanceof CalendarApiError && error.status === 422) { replace(rejectedSnapshot()); setMode("saved"); setBlocked(true); }
         setMessage(error instanceof CalendarApiError ? error.message : "Saved records could not be validated.");
       }
