@@ -14,7 +14,7 @@ export function diagramHref(target: DiagramTarget): string {
   return `/tactical-editor?${query}`;
 }
 /** Resolve only the requested immutable record/activity/pin, never substituting a newer revision. */
-export function resolveDiagramTarget(bundle: DomainBundle, target: DiagramTarget): { content: ExerciseContent; scene?: TacticalScene; readOnly: boolean; title: string } {
+export function resolveDiagramTarget(bundle: DomainBundle, target: DiagramTarget, allowLocalPaths = false): { content: ExerciseContent; scene?: TacticalScene; readOnly: boolean; title: string } {
   const collection = target.kind === "session" ? bundle.sessions : target.kind === "exercise" ? bundle.exercises : bundle.templates;
   const record = collection.find((r) => r.id === target.id && r.revision === target.revision);
   if (!record) throw new Error("Requested saved revision is unavailable");
@@ -32,12 +32,13 @@ export function resolveDiagramTarget(bundle: DomainBundle, target: DiagramTarget
   if (target.diagram !== null && !pin) throw new Error("Requested diagram reference is unavailable");
   const scene = pin ? bundle.scenes.find((s) => s.id === pin.scene.id && s.revision === pin.scene.revision) : undefined;
   if (pin && !scene) throw new Error("Exact scene revision is unavailable");
-  return { content, scene, readOnly: readOnly || containsReadOnlyScenes(bundle.scenes), title: content.title };
+  return { content, scene, readOnly: readOnly || !allowLocalPaths && containsReadOnlyScenes(bundle.scenes), title: content.title };
 }
 /** Atomically append scene and owner revisions; only the selected activity/exercise and booking get a new pin. */
-export function saveDiagram(input: DomainBundle, target: DiagramTarget, draft: TacticalScene, representativeSeconds?: number): { bundle: DomainBundle; target: DiagramTarget; scene: TacticalScene } {
-  const bundle = domainBundleSchema.parse(input), resolved = resolveDiagramTarget(bundle, target);
-  if (draft.schemaVersion !== "1.0" || containsReadOnlyScenes(bundle.scenes)) throw new Error(READ_ONLY_SCENE_MESSAGE);
+export function saveDiagram(input: DomainBundle, target: DiagramTarget, draft: TacticalScene, representativeSeconds?: number, allowLocalPaths = false): { bundle: DomainBundle; target: DiagramTarget; scene: TacticalScene } {
+  const bundle = domainBundleSchema.parse(input), resolved = resolveDiagramTarget(bundle, target, allowLocalPaths);
+  if (!allowLocalPaths && (draft.schemaVersion !== "1.0" || containsReadOnlyScenes(bundle.scenes))) throw new Error(READ_ONLY_SCENE_MESSAGE);
+  if (resolved.scene?.schemaVersion === "1.1" && draft.schemaVersion !== "1.1") throw new Error("An advanced diagram cannot be saved as a legacy scene.");
   if (resolved.readOnly) throw new Error("Open the current saved owner revision before editing");
   const parsed = prepareScene(draft);
   const previousTime = target.diagram === null ? 0 : resolved.content.diagrams[target.diagram].representativeSeconds;

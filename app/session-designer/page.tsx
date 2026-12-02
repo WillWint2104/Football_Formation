@@ -19,7 +19,12 @@ import "./workspace-consolidation.css";
 import "./visual-recovery.css";
 import "@/components/tactical/diagram-first.css";
 
+import "../c7d-arrow-appearance/pilot.css";
+import "../c7e-flexible-path/flex.css";
+import "../c7f-branching-path/branch.css";
+import "../c7g-decision-appearance/decision.css";
+
 export const metadata: Metadata = { title: "Session Designer | Football Formation" };
 
 /** Portable authoring has no authenticated API, organisation or hosted-service dependency. */
-export default function SessionDesignerPage() { return <SessionDesigner />; }
+export default function SessionDesignerPage() { return <SessionDesigner localAdvanced={process.env.NODE_ENV === "development" && process.env.FOOTBALL_ENABLE_C7H_LOCAL === "1"} />; }

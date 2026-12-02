@@ -14,12 +14,14 @@ import type { CalendarEvent } from "@/lib/domain/calendar";
 import type { Session, SessionActivity } from "@/lib/domain/session";
 import type { TacticalScene } from "@/lib/domain/tactical-scene";
 import type { DomainBundle } from "@/lib/domain/validation";
+import { downloadDiagramPackage } from "@/components/designer/useActivityDiagrams";
+import { savedSessionPackage } from "@/lib/designer/saved-session-package";
 import { resolveDiagramTarget } from "@/lib/tactical/persistence";
 import { SessionViewerGuidance } from "./SessionViewerGuidance";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 export function SessionViewer({ reference }: { reference: SessionViewReference | null }) {
-  const { snapshot, loading, mode, organization, organizations, reload, scope, message, busy, blocked, dirty } = useCoaching();
+  const { snapshot, loading, mode, organization, organizations, reload, scope, message, busy, blocked, dirty, localTactical } = useCoaching();
   const membership = organizations.find(item => item.id === reference?.organizationId);
   const attemptedOrganization = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -29,14 +31,14 @@ export function SessionViewer({ reference }: { reference: SessionViewReference |
   }, [membership, loading, busy, dirty, organization, reload]);
 
   const bundle = snapshot.bundle;
-  const canShowBundle = mode === "saved" || !organization;
+  const canShowBundle = mode !== "sample" || !organization;
   const showLoadMessage = mode !== "saved" || (blocked && bundle.organizationId !== organization);
   const exact = !loading && reference && canShowBundle ? resolveSessionView(bundle, reference) : null;
   if (reference && exact) {
     const backHref = withActivityView(withLibraryFilters(sessionPreviewHref(exact.session, exact.booking), reference.search, reference.kind), reference.selection);
     const editHref = withLibraryFilters(scopedSessionEditorHref(exact.session, exact.booking), reference.search, reference.kind);
     return <SessionView key={scope} bundle={bundle} session={exact.session} booking={exact.booking} selection={reference.selection}
-      backHref={backHref} editHref={editHref} sample={mode === "sample"} scheduleBlocked={busy || blocked} />;
+      backHref={backHref} editHref={editHref} sample={mode === "sample"} localTactical={localTactical} scheduleBlocked={busy || blocked} />;
   }
   return <div className="session-viewer">
     <Link className="viewer-back" href={withLibraryFilters("/sessions", reference?.search ?? "", reference?.kind ?? "")}><ArrowLeft size={16} aria-hidden="true" /> Saved Sessions</Link>
@@ -52,11 +54,12 @@ export function SessionViewer({ reference }: { reference: SessionViewReference |
 type DiagramControl = "select" | "previous" | "next";
 const activityIcons = { "warm-up": Route, exercise: Goal, "cool-down": Wind, briefing: ClipboardList } satisfies Record<SessionActivity["role"], typeof Goal>;
 
-function SessionView({ bundle, session, booking, selection, backHref, editHref, sample, scheduleBlocked }: {
+function SessionView({ bundle, session, booking, selection, backHref, editHref, sample, localTactical, scheduleBlocked }: {
   bundle: DomainBundle; session: Session; booking?: CalendarEvent; selection: SessionViewReference["selection"];
-  backHref: string; editHref: string; sample: boolean; scheduleBlocked: boolean;
+  backHref: string; editHref: string; sample: boolean; localTactical: boolean; scheduleBlocked: boolean;
 }) {
   const router = useRouter();
+  const [packageError, setPackageError] = useState("");
   const activities = session.content.activities;
   const [activityId, setActivityId] = useState(selection?.activityId ?? activities[0]?.id);
   const [diagramIndex, setDiagramIndex] = useState(selection?.diagramIndex ?? 0);
@@ -217,6 +220,7 @@ function SessionView({ bundle, session, booking, selection, backHref, editHref, 
           {team && <span><Users size={15} aria-hidden="true" />{team.name}</span>}
           {booking && <span><CalendarDays size={15} aria-hidden="true" />{booking.localDate}</span>}
           {sample && <span>Illustrative sample</span>}
+          {localTactical && <span>Local workspace · session r{session.revision}</span>}
         </div>
       </div>
       <div className="viewer-session-actions">
@@ -226,10 +230,16 @@ function SessionView({ bundle, session, booking, selection, backHref, editHref, 
             <DropdownMenuItem render={<Link href={editHref} />}><Pencil aria-hidden="true" />{editable ? "Edit Session" : "Open saved snapshot"}</DropdownMenuItem>
             {current && <DropdownMenuItem disabled={scheduleBlocked}
               onClick={() => router.push(`${backHref}&copy=${crypto.randomUUID()}`)}><CalendarDays aria-hidden="true" />Schedule independent copy</DropdownMenuItem>}
+            {localTactical && <DropdownMenuItem onClick={() => {
+              setPackageError("");
+              try { downloadDiagramPackage(savedSessionPackage(bundle, session), `session-${session.id}-r${session.revision}`); }
+              catch (error) { setPackageError(error instanceof Error ? error.message : "The exact session package could not be exported."); }
+            }}>Download Session Designer package</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
     </header>
+    {packageError && <p role="alert">{packageError}</p>}
     {activities.length > 0 && <div className="viewer-activity-navigation">
       <header className="viewer-panel-heading">
         <h2>Activities</h2><span>{activities.length}</span>

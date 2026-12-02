@@ -43,7 +43,7 @@ export function SessionEditor({ source, event, historical, isNew, navigating, on
     {!isNew && !dirty && <Link href={`/presentations?session=${encodeURIComponent(source.id)}&revision=${source.revision}`}>Create presentation from this saved session →</Link>}
     {!event && !isNew && !historical && !dirty && <Link href={`/calendar?plan=${encodeURIComponent(source.id)}`}>Schedule this saved session →</Link>}
     {historical && <p className="coaching-notice">Historical snapshot · read only. Open the current booking/session to make a new edit.</p>}
-    <p className="calendar-muted">{dirty ? "Unsaved changes" : "No unsaved changes"} · {mode === "sample" ? "Sample only; not durable storage" : `Organisation snapshot v${base.version}`}</p>
+    <p className="calendar-muted">{dirty ? "Unsaved changes" : "No unsaved changes"} · {mode === "sample" ? "Sample only; not durable storage" : `${mode === "local" ? "Local" : "Organisation"} snapshot v${base.version}`}</p>
     <fieldset disabled={disabled}>
       <div className="coaching-form-row"><label>Session team<select aria-label="Session team" value={draft.teamId} disabled={!!event}
         onChange={(e) => setDraft({ ...draft, teamId: e.target.value, coaches: draft.coaches.filter((c) => base.bundle.coaches.some((coach) => coach.id === c.coachId && coach.teamIds.includes(e.target.value))) })}>

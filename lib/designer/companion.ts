@@ -87,7 +87,7 @@ function enforceBudget(records: readonly unknown[], next: CompanionRecord): void
 
 /** No legacy draft writes, implicit import replacement, automatic retries or automatic repairs. */
 export class CompanionRepository {
-  constructor(private storage: CompanionStorage, private options: { now?: () => number; newId?: () => string } = {}) {}
+  constructor(private storage: CompanionStorage, private options: { now?: () => number; newId?: () => string; localAdvanced?: boolean } = {}) {}
   /** Discover saved identities after refresh without an extra localStorage pointer or implicit selection. */
   async list(): Promise<CompanionResult<CompanionEntry[]>> {
     try {
@@ -124,7 +124,7 @@ export class CompanionRepository {
     try {
       const pkg = parseSessionPackageJson(serialized.value);
       if (!pkg.ok) return fail("invalid_package", "The serialized package could not be validated.", pkg.diagnostics);
-      if (pkg.value.schemaVersion === "1.1") return fail("read_only", READ_ONLY_SCENE_MESSAGE);
+      if (!this.options.localAdvanced && pkg.value.schemaVersion === "1.1") return fail("read_only", READ_ONLY_SCENE_MESSAGE);
       const documentId = id ?? (this.options.newId ?? (() => crypto.randomUUID()))();
       if (!target(documentId)) return fail("invalid_target", "Local document identity allocation failed; no save was attempted.");
       const observed = id === null ? undefined : await this.storage.transact("readonly", (records) => ({ value: find(records, documentId) }));
@@ -140,10 +140,10 @@ export class CompanionRepository {
         for (const rawSnapshot of retained.snapshots) {
           const old = parseSessionPackageJson(snapshotSchema.parse(rawSnapshot).packageJson);
           if (!old.ok) return fail("invalid_record", "A retained snapshot became invalid. Reopen for explicit recovery.");
-          if (old.value.schemaVersion === "1.1") return fail("read_only", READ_ONLY_SCENE_MESSAGE);
+          if (!this.options.localAdvanced && old.value.schemaVersion === "1.1") return fail("read_only", READ_ONLY_SCENE_MESSAGE);
           for (const scene of old.value.scenes) {
             const incoming = pkg.value.scenes.find((s) => s.organizationId === scene.organizationId && s.id === scene.id && s.revision === scene.revision);
-            if (incoming && JSON.stringify(ordered(incoming)) !== JSON.stringify(ordered(scene)))
+            if ((this.options.localAdvanced || incoming) && JSON.stringify(ordered(incoming)) !== JSON.stringify(ordered(scene)))
               return fail("invalid_package", "A retained immutable scene revision has different content. Use a new native scene revision and an explicit activity pin.", [{ code: "revision_conflict", path: ["scenes"], message: "Retained revision contents cannot be replaced.", reference: { namespace: scene.organizationId, id: scene.id, revision: scene.revision } }]);
           }
         }

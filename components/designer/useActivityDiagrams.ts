@@ -26,8 +26,8 @@ type Draft = ReturnType<typeof useDesignerDraft>;
 /** B2 owns complete snapshots. The URL is an association hint, never a second storage record.
  * Legacy text and IDB cannot commit atomically: every interrupted/mismatched pair requires review.
  */
-export function useActivityDiagrams(draft: Draft, onOpen: () => void) {
-  const repository = useMemo(() => browserCompanionRepository(), []);
+export function useActivityDiagrams(draft: Draft, onOpen: () => void, localAdvanced = false) {
+  const repository = useMemo(() => browserCompanionRepository(localAdvanced), [localAdvanced]);
   const [active, setActive] = useState<RecoveredCompanion | null>(null);
   const [entries, setEntries] = useState<(CompanionEntry & { name?: string; namespace?: string | null })[]>([]), [source, setSource] = useState<RecoveredCompanion | null>(null);
   const [recovery, setRecovery] = useState<RecoveredCompanion | null>(null), [backup, setBackup] = useState<SessionPackage | null>(null);

@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useCoaching } from "@/components/coaching/CoachingProvider";
+import { loadLocalPresentations, saveLocalPresentation } from "@/lib/coaching/local-tactical-workspace";
 import { useUnsavedChanges } from "@/components/coaching/useUnsavedChanges";
 import { latest } from "@/lib/coaching/sessions";
 import { blankPresentation, createBlock, fromSession, resolveSource, sceneLabel, validatePresentation, type Presentation, type PresentationBlock, type CameraView } from "@/lib/presentations/contracts";
@@ -13,16 +14,16 @@ import { BlockContent } from "./BlockContent";
 import { PresentationPlayer } from "./PresentationPlayer";
 
 export function PresentationLibrary({ source }: { source?: RevisionRef }) {
-  const { snapshot, mode } = useCoaching(), bundle = snapshot.bundle;
+  const { snapshot, mode, localTactical } = useCoaching(), bundle = snapshot.bundle;
   const [records, setRecords] = useState<Presentation[]>([]), [history, setHistory] = useState<Presentation[]>([]);
   const [draft, setDraft] = useState<Presentation | null>(null), [saved, setSaved] = useState<Presentation | null>(null), [selected, setSelected] = useState(0);
-  const [loading, setLoading] = useState(mode === "saved"), [busy, setBusy] = useState(false), [blocked, setBlocked] = useState(false), [privateLost, setPrivateLost] = useState(false), [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(mode !== "sample"), [busy, setBusy] = useState(false), [blocked, setBlocked] = useState(false), [privateLost, setPrivateLost] = useState(false), [message, setMessage] = useState("");
   const [sessionKey, setSessionKey] = useState(source ? `${source.id}#${source.revision}` : ""), [activities, setActivities] = useState<string[]>(() => bundle.sessions.find(s => source && s.id === source.id && s.revision === source.revision)?.content.activities.map(a => a.id) ?? []), [includeOverview, setIncludeOverview] = useState(true), [includeSummary, setIncludeSummary] = useState(true);
   const [catalogKey, setCatalogKey] = useState(""), [presenting, setPresenting] = useState<number | null>(null);
   const alive = useRef(true), lock = useRef(false);
   const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(saved);
   useUnsavedChanges(dirty);
-  const readOnly = containsReadOnlyScenes(bundle.scenes);
+  const readOnly = !localTactical && containsReadOnlyScenes(bundle.scenes);
   const historical = readOnly || !!saved && [...records, ...history].some(p => p.id === saved.id && p.revision > saved.revision);
   const disabled = busy || loading || blocked || privateLost;
   const session = bundle.sessions.find(s => `${s.id}#${s.revision}` === sessionKey);
@@ -35,9 +36,9 @@ export function PresentationLibrary({ source }: { source?: RevisionRef }) {
   }, []);
   useEffect(() => {
     alive.current = true;
-    if (mode === "saved") void loadPresentations(bundle).then(p => { if (alive.current) { setRecords(p); setLoading(false); } }).catch(error => { if (alive.current) { setLoading(false); fail(error); } });
+    if (mode === "saved" || localTactical) void (localTactical ? loadLocalPresentations(bundle) : loadPresentations(bundle)).then(p => { if (alive.current) { setRecords(p); setLoading(false); } }).catch(error => { if (alive.current) { setLoading(false); fail(error); } });
     return () => { alive.current = false; };
-  }, [bundle, mode, fail]);
+  }, [bundle, mode, localTactical, fail]);
   const discard = () => !dirty || window.confirm("Discard the unsaved presentation draft?");
   const open = (p: Presentation) => { if (!discard()) return; setDraft(structuredClone(p)); setSaved(structuredClone(p)); setSelected(0); setHistory([]); setMessage(`Opened presentation v${p.revision} with exact source references.`); };
   const update = (p: Presentation) => { if (!disabled && !historical) setDraft(p); };
@@ -55,9 +56,9 @@ export function PresentationLibrary({ source }: { source?: RevisionRef }) {
   };
   const start = (index: number) => { try { if (draft) { validatePresentation(draft, bundle); setPresenting(index); } } catch { setMessage("Check section titles, camera limits and pinned source revisions before presenting."); } };
   return <><div className="presentation-library-toolbar"><div className="presentation-controls"><button className="calendar-primary" disabled={disabled || readOnly} onClick={() => { if (discard()) { setDraft(blankPresentation(bundle.organizationId)); setSaved(null); setHistory([]); setSelected(0); } }}>New presentation</button>
-    <button disabled={busy || loading || mode !== "saved"} onClick={async () => {
+    <button disabled={busy || loading || mode === "sample"} onClick={async () => {
       if (!discard() || lock.current) return; lock.current = true; setLoading(true);
-      try { const p = await loadPresentations(bundle); if (alive.current) { setRecords(p); setDraft(null); setSaved(null); setHistory([]); setBlocked(false); setPrivateLost(false); setMessage("Presentation journal reloaded."); } }
+      try { const p = await (localTactical ? loadLocalPresentations(bundle) : loadPresentations(bundle)); if (alive.current) { setRecords(p); setDraft(null); setSaved(null); setHistory([]); setBlocked(false); setPrivateLost(false); setMessage("Presentation journal reloaded."); } }
       catch (e) { fail(e); } finally { lock.current = false; if (alive.current) setLoading(false); }
     }}>Reload presentations</button></div><p className="calendar-muted">{mode === "sample" ? "Sample workspace · page memory only · reload discards presentations" : "Saved separately · original sessions and exercises stay unchanged"}</p></div>
     {message && <p role="status" className="coaching-notice">{message}</p>}
@@ -74,14 +75,14 @@ export function PresentationLibrary({ source }: { source?: RevisionRef }) {
             if (lock.current) return; let valid: Presentation;
             try { valid = validatePresentation(draft, bundle); } catch { setMessage("Check titles, camera settings and pinned sources before saving."); return; }
             lock.current = true; setBusy(true);
-            try { const p = mode === "saved" ? await savePresentation(bundle, saved?.revision ?? 0, valid) : validatePresentation({ ...valid, revision: (saved?.revision ?? 0) + 1 }, bundle);
+            try { const p = mode === "saved" ? await savePresentation(bundle, saved?.revision ?? 0, valid) : localTactical ? await saveLocalPresentation(bundle, saved?.revision ?? 0, valid) : validatePresentation({ ...valid, revision: (saved?.revision ?? 0) + 1 }, bundle);
               if (alive.current) { setRecords(items => [...items.filter(r => r.id !== p.id), p]); setDraft(p); setSaved(structuredClone(p)); setHistory([]); setMessage(`Saved presentation v${p.revision}${mode === "sample" ? " in page memory only" : ""}. Sources unchanged.`); }
             } catch (e) { fail(e, !(e instanceof PresentationApiError && [400, 401, 404, 409].includes(e.status))); }
             finally { lock.current = false; if (alive.current) setBusy(false); }
           }}>{busy ? "Saving…" : "Save presentation"}</button>
           <button disabled={disabled || !draft.blocks.length} onClick={() => start(0)}>▶ Present</button></div></div>
         <p className="calendar-muted">{readOnly ? READ_ONLY_SCENE_MESSAGE : historical ? "Historical presentation · read only" : dirty ? "Unsaved presentation changes" : `Saved presentation v${saved?.revision}`} · {draft.blocks.length} sections{draft.originSession ? ` · session ${draft.originSession.id} v${draft.originSession.revision}` : " · independent assembly"}</p>
-        {saved && mode === "saved" && <div className="presentation-controls"><button disabled={disabled || dirty} onClick={async () => { if (lock.current) return; lock.current = true; setBusy(true); try { const h = await loadPresentations(bundle, saved.id); if (alive.current) setHistory(h); } catch (e) { fail(e); } finally { lock.current = false; if (alive.current) setBusy(false); } }}>Load revision history</button>
+        {saved && mode !== "sample" && <div className="presentation-controls"><button disabled={disabled || dirty} onClick={async () => { if (lock.current) return; lock.current = true; setBusy(true); try { const h = await (localTactical ? loadLocalPresentations(bundle, saved.id) : loadPresentations(bundle, saved.id)); if (alive.current) setHistory(h); } catch (e) { fail(e); } finally { lock.current = false; if (alive.current) setBusy(false); } }}>Load revision history</button>
           {history.map(p => <button key={p.revision} disabled={disabled} onClick={() => { if (discard()) { setDraft(structuredClone(p)); setSaved(p); setSelected(0); } }}>Open v{p.revision}</button>)}</div>}
         <div className="presentation-assembly"><nav aria-label="Presentation sections" className="presentation-sections">{draft.blocks.map((b, i) => <div className="presentation-section-row" key={b.id}><button aria-current={i === selected ? "step" : undefined} onClick={() => setSelected(i)}><small>{String(i + 1).padStart(2, "0")} · {b.kind}</small><strong>{b.title}</strong></button><div className="presentation-controls">
           <button aria-label={`Move section ${i + 1} earlier`} disabled={disabled || historical || !i} onClick={() => { const blocks = [...draft.blocks]; [blocks[i - 1], blocks[i]] = [blocks[i], blocks[i - 1]]; update({ ...draft, blocks }); setSelected(i - 1); }}>↑</button>

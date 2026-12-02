@@ -1,5 +1,7 @@
 import { COMPANION_LIMITS, CompanionRepository, CompanionStorageError, type CompanionStorage, type CompanionRecord } from "./companion";
 
+import { isLocalTacticalHost } from "../coaching/local-tactical-workspace";
+
 export const COMPANION_DATABASE = "football-formation.session-designer.companions.v1";
 export const COMPANION_STORE = "plans";
 
@@ -10,10 +12,10 @@ function failure(error: unknown): CompanionStorageError {
       name === "AbortError" ? "The companion transaction was interrupted. Reopen the plan to verify its saved version before another save." :
         "Companion storage is unavailable. Keep your work and downloads; reopen to verify before another save. No automatic retry was made.");
 }
-function open(factory: IDBFactory): Promise<IDBDatabase> {
+function open(factory: IDBFactory, database: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     let settled = false;
-    const request = factory.open(COMPANION_DATABASE, 1);
+    const request = factory.open(database, 1);
     request.onupgradeneeded = (event) => {
       if (event.oldVersion !== 0) { request.transaction?.abort(); return; }
       request.result.createObjectStore(COMPANION_STORE, { keyPath: "documentId" });
@@ -33,11 +35,14 @@ function open(factory: IDBFactory): Promise<IDBDatabase> {
 }
 
 /** No localStorage access. Connections close after every operation; no async work inside the transaction. */
-export function indexedDbCompanionStorage(factory?: IDBFactory): CompanionStorage {
+export function indexedDbCompanionStorage(factory?: IDBFactory, database = COMPANION_DATABASE): CompanionStorage {
   return {
     async transact<T>(mode: "readonly" | "readwrite", work: (records: readonly unknown[]) => { value: T; put?: CompanionRecord }): Promise<T> {
       let db: IDBDatabase;
-      try { db = await open(factory ?? globalThis.indexedDB); } catch (error) { throw error instanceof CompanionStorageError ? error : failure(error); }
+      try {
+        if (database !== COMPANION_DATABASE && !isLocalTacticalHost(globalThis.location?.hostname ?? "")) throw new Error("Isolated local origin required.");
+        db = await open(factory ?? globalThis.indexedDB, database);
+      } catch (error) { throw error instanceof CompanionStorageError ? error : failure(error); }
       try {
         return await new Promise<T>((resolve, reject) => {
           const transaction = db.transaction(COMPANION_STORE, mode, { durability: "strict" });
@@ -70,4 +75,7 @@ export function indexedDbCompanionStorage(factory?: IDBFactory): CompanionStorag
   };
 }
 /** Explicit opt-in construction; importing this module neither opens storage nor changes any draft. */
-export function browserCompanionRepository(): CompanionRepository { return new CompanionRepository(indexedDbCompanionStorage()); }
+export function browserCompanionRepository(localAdvanced = false): CompanionRepository {
+  const database = localAdvanced ? `${COMPANION_DATABASE}.c7h` : COMPANION_DATABASE;
+  return new CompanionRepository(indexedDbCompanionStorage(undefined, database), { localAdvanced });
+}

@@ -16,6 +16,7 @@ import { SceneDiagram } from "./SceneDiagram";
 import { EditorProperties } from "./EditorProperties";
 import { ArrowAppearanceControls } from "./ArrowAppearanceControls";
 import { DecisionPresentationControls, DecisionStyleControls } from "./DecisionPathControls";
+import { authoredScene, openEditableScene, validateAuthoredScene } from "@/lib/tactical/authored-scene";
 import { arrowAppearanceDefaults, arrowAppearanceKey, asArrowPath, type ArrowAppearances } from "@/lib/tactical/arrow-appearance-preview";
 import type { Appearance, AppearanceOverride } from "@/lib/domain/tactical-appearance";
 import { pathSchema, type PathOption } from "@/lib/domain/tactical-path";
@@ -80,14 +81,17 @@ function updateFlexPaths(paths: FlexPaths, before: TacticalScene, next: Tactical
 }
 
 /** Production authoring surface uses the same world projection/drawing primitives as saved coaching guides. */
-export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave, canSave, saveLabel, presentation, dirtyBaseline, recoveryWorkspace = false, initialSeconds = 0, appearancePilot = false, flexiblePilot = false, branchingPilot = false, decisionPilot = false, initialFlexPaths = {} }: { initial: TacticalScene; readOnly: boolean; onDirty: (dirty: boolean) => void; onSave: (scene: TacticalScene) => Promise<void>; canSave: boolean; saveLabel: string; presentation?: "coaching"; dirtyBaseline?: TacticalScene; recoveryWorkspace?: boolean; initialSeconds?: number; appearancePilot?: boolean; flexiblePilot?: boolean; branchingPilot?: boolean; decisionPilot?: boolean; initialFlexPaths?: FlexPaths }) {
-  const readOnly = historical || initial.schemaVersion === "1.1";
+export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave, canSave, saveLabel, presentation, dirtyBaseline, recoveryWorkspace = false, initialSeconds = 0, appearancePilot = false, flexiblePilot = false, branchingPilot = false, decisionPilot = false, localAdvanced = false, initialFlexPaths = {} }: { initial: TacticalScene; readOnly: boolean; onDirty: (dirty: boolean) => void; onSave: (scene: TacticalScene) => Promise<void>; canSave: boolean; saveLabel: string; presentation?: "coaching"; dirtyBaseline?: TacticalScene; recoveryWorkspace?: boolean; initialSeconds?: number; appearancePilot?: boolean; flexiblePilot?: boolean; branchingPilot?: boolean; decisionPilot?: boolean; localAdvanced?: boolean; initialFlexPaths?: FlexPaths }) {
+  const readOnly = historical || !localAdvanced && initial.schemaVersion === "1.1";
   const coaching = presentation === "coaching", [propertiesOpen, setPropertiesOpen] = useState(!coaching);
   const propertiesId = useId();
-  const [history, setHistory] = useState<History<EditorFrame>>(() => ({ past: [], present: { scene: initial, appearances: {}, flexPaths: initialFlexPaths }, future: [] }));
+  const [history, setHistory] = useState<History<EditorFrame>>(() => ({ past: [], present: localAdvanced ? openEditableScene(initial) : { scene: initial, appearances: {}, flexPaths: initialFlexPaths }, future: [] }));
   const { scene, appearances, flexPaths } = history.present;
   const [selected, setSelected] = useState<string[]>(() => {
-    const arrow = appearancePilot && initial.stages[0]?.tracks.find(track => track.kind === "annotation" && track.annotation.kind === "arrow");
+    const opened = history.present.scene;
+    const stageId = localAdvanced ? evaluateScene(opened, initialSeconds).stage?.id : opened.stages[0]?.id;
+    const stage = opened.stages.find(item => item.id === stageId);
+    const arrow = appearancePilot && stage?.tracks.find(track => track.kind === "annotation" && track.annotation.kind === "arrow");
     return arrow ? [`annotation:${arrow.id}`] : [];
   });
   const [tool, setTool] = useState<Tool>("select");
@@ -159,12 +163,12 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
   function resetAllStyles() {
     if (!pathKey || !draftPath) return;
     const cleared = resetPathOverrides(draftPath);
-    const { root, nodes, segments, options, sharedAppearance, segmentOverrides } = cleared;
+    const { root, nodes, segments, options, sharedAppearance, segmentOverrides, layer } = cleared;
     setHistory(h => {
       const appearances = { ...h.present.appearances };
       delete appearances[pathKey];
       return recordSnapshot(h, { ...h.present, appearances, flexPaths: { ...h.present.flexPaths,
-        [pathKey]: { root, nodes, segments, options, sharedAppearance, segmentOverrides } } });
+        [pathKey]: { root, nodes, segments, options, sharedAppearance, segmentOverrides, layer } } });
     });
     setMessage("Diagram defaults restored for the entire path.");
   }
@@ -210,7 +214,13 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
   const live = useRef({ scene, fit, camera, rotation, focus, customArea, padding, exerciseArea });
   useEffect(() => { live.current = { scene, fit, camera, rotation, focus, customArea, padding, exerciseArea }; }, [scene, fit, camera, rotation, focus, customArea, padding, exerciseArea]);
   // A local acknowledged save changes the warning baseline without resetting undo history.
-  useEffect(() => { onDirty(JSON.stringify(scene) !== JSON.stringify(dirtyBaseline ?? initial)); }, [scene, initial, dirtyBaseline, onDirty]);
+  useEffect(() => {
+    const baseline = dirtyBaseline ?? initial;
+    if (!localAdvanced) { onDirty(JSON.stringify(scene) !== JSON.stringify(baseline)); return; }
+    const saved = authoredScene(openEditableScene(baseline), baseline.schemaVersion);
+    const draft = authoredScene(history.present, initial.schemaVersion);
+    onDirty(JSON.stringify(draft) !== JSON.stringify(saved));
+  }, [scene, initial, dirtyBaseline, onDirty, localAdvanced, history.present]);
   /** Validate and commit one undoable edit; rejected geometry leaves the last valid scene intact. */
   const edit = (next: TacticalScene, before?: TacticalScene, resetAppearances = false) => {
     try {
@@ -372,9 +382,9 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
   }
 
   function commitFlex(key: string, candidate: FlexGeometry, reportGeometry = true) {
-    const { root, nodes, segments, options, sharedAppearance, segmentOverrides } = candidate;
+    const { root, nodes, segments, options, sharedAppearance, segmentOverrides, layer } = candidate;
     const geometry = "appearance" in candidate
-      ? { root, nodes, segments, options, sharedAppearance, segmentOverrides } : candidate;
+      ? { root, nodes, segments, options, sharedAppearance, segmentOverrides, layer } : candidate;
     if (pathKey !== key || geometry === pathGeometry && !flexPreview) return false;
     if (!validFlex(geometry)) {
       setMessage("Path change rejected. Keep distinct points and handles within the diagram coordinate limits.");
@@ -783,7 +793,12 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
   const topbar = <div className="editor-topbar"><div className="editor-mode" aria-label="Authoring mode"><button aria-pressed={!animation} onClick={() => { cancelEndpoint(); if (animation) clearAnnotationSelection(); setPlaying(false); setAnimation(false); setSeconds(0); clock.current = 0; }}>Layout</button><button aria-pressed={animation} onClick={() => { cancelEndpoint(); if (!animation) { clearAnnotationSelection(); setStageId(scene.stages[0]?.id ?? ""); } setPlaying(false); setAnimation(true); setTool("select"); if (!scene.stages.length && !readOnly) operate(() => appendStage(scene)); }}>Animation</button></div>
       {recoveryWorkspace ? toolbarMenu("Examples", exampleControls) : exampleControls}
       <button type="button" aria-expanded={propertiesOpen} aria-controls={propertiesId} onClick={() => setPropertiesOpen(open => !open)}>{propertiesOpen ? "Hide properties" : "Properties"}</button><span className="editor-spacer" /><button aria-label="Undo" disabled={readOnly || !history.past.length} onClick={() => historyStep("undo")}>↶{!recoveryWorkspace && " Undo"}</button><button aria-label="Redo" disabled={readOnly || !history.future.length} onClick={() => historyStep("redo")}>↷{!recoveryWorkspace && " Redo"}</button>
-      {!appearancePilot && <button className="calendar-primary" disabled={readOnly || !canSave || !!endpointPreview} onClick={() => { if (readOnly) return; cancelEndpoint(); setPlaying(false); void onSave(scene); }}>{saveLabel}</button>}</div>;
+      {(!appearancePilot || localAdvanced) && <button className="calendar-primary" disabled={readOnly || !canSave || !!endpointPreview || !!flexPreview} onClick={() => {
+        if (readOnly) return;
+        cancelEndpoint(); setPlaying(false);
+        try { void onSave(localAdvanced ? validateAuthoredScene(history.present, initial.schemaVersion) : scene); }
+        catch (error) { setMessage(error instanceof Error ? error.message : "The authored path could not be validated."); }
+      }}>{saveLabel}</button>}</div>;
   const pitchTools = <div className="editor-pitch-tools">
       <div className="editor-tools" role="toolbar" aria-label="Drawing tools">{tools.map(([id, label, Icon]) => <button key={id} title={label.slice(2)} aria-pressed={tool === id} disabled={readOnly && !["select", "pan"].includes(id) || animation && ["player", "ball", "equipment"].includes(id)} onClick={() => { cancelEndpoint(); setTool(id); }}><Icon size={17} aria-hidden="true" /><span className="sr-only">{label}</span></button>)}</div>
       <div className="editor-viewbar">{recoveryWorkspace
@@ -793,7 +808,7 @@ export function TacticalEditor({ initial, readOnly: historical, onDirty, onSave,
         {scene.context?.kind === "pitch" && scene.context.region === "set-piece" && <label>Focus<select aria-label="Set-piece focus" value={focus} onChange={(e) => { setFocus(e.target.value as typeof focus); frame("context"); }}><option value="delivery">Delivery + box</option><option value="box">Penalty box</option></select></label>}
         <span className="editor-spacer" /><button onClick={() => zoom(.8)} aria-label="Zoom out">−</button><button onClick={() => zoom(1.25)} aria-label="Zoom in">+</button><button ref={expandButton} onClick={() => { cancelEndpoint(); setExpanded(!expanded); }}>{expanded ? "Exit board" : "Expand board"}</button></div>
     </div>;
-  return <>{flexiblePilot && <div className="editor-heading">
+  return <>{flexiblePilot && !localAdvanced && <div className="editor-heading">
     <div><h1>{decisionPilot ? "Decision paths" : branchingPilot ? "Branching paths" : "Flexible paths"}</h1><p className="calendar-muted">{scene.context?.kind === "pitch" ? "Football pitch" : "Independent practice"} · {contextArea(scene).length} × {contextArea(scene).width} m</p></div>
     <p className="c7d-draft-status">Local draft · changes reset on reload</p>
   </div>}<div ref={root} className={`tactical-editor${coaching ? " editor-coaching" : ""}${animation ? " editor-animation" : ""}${expanded ? " editor-expanded" : ""}${recoveryWorkspace ? " recovery-tactical-editor" : ""}`} data-properties-open={propertiesOpen || undefined} tabIndex={0} role={expanded ? "dialog" : "region"} aria-modal={expanded || undefined} aria-label="Tactical diagram editor" onKeyDown={keyboard}>

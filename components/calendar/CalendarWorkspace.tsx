@@ -23,7 +23,7 @@ export function CalendarWorkspace({ navigation }: { navigation: CalendarNavigati
   const router = useRouter();
   const [navigating, startNavigation] = useTransition();
   const { snapshot, mode, loading, busy, blocked, message, organizations, organization, reload: reloadWorkspace, commit } = useCoaching();
-  const saved = mode === "saved" ? snapshot : null;
+  const saved = mode === "sample" ? null : snapshot;
   const date = navigation.date ?? (mode === "saved" ? localParts(new Date().toISOString(), "Australia/Sydney").date : "2026-11-03");
   const view = navigation.view ?? "month", selected = navigation.event;
   const team = navigation.team ?? "", type = navigation.type ?? "";

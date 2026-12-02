@@ -13,6 +13,10 @@ import "../authoring-frame.css";
 import "./light-workspace.css";
 import "@/components/tactical/flat-ground.css";
 import "./visual-recovery.css";
+import "../c7d-arrow-appearance/pilot.css";
+import "../c7e-flexible-path/flex.css";
+import "../c7f-branching-path/branch.css";
+import "../c7g-decision-appearance/decision.css";
 import { parseCalendarReturn } from "@/lib/coaching/calendar-return";
 
 export const metadata = { title: "2D Tactical Editor | Football Formation" };

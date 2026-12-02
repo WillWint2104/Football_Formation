@@ -55,7 +55,7 @@ export default function RootLayout({
             tabIndex={-1}
             className="mx-auto w-full max-w-screen-2xl flex-1 p-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-shell-accent md:p-6 xl:p-8"
           >
-            <CoachingProvider>{children}</CoachingProvider>
+            <CoachingProvider localTactical={process.env.NODE_ENV === "development" && process.env.FOOTBALL_ENABLE_C7H_LOCAL === "1"}>{children}</CoachingProvider>
           </main>
         </div>
       </body>

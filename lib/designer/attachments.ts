@@ -43,7 +43,7 @@ export function attachmentCandidate(document: DesignerDocument, base: SessionPac
     if (previous && !sameDocument(previous, resolved.scene)) throw new Error("Different scene contents claim the same immutable revision.");
     if (!previous) scenes.push(resolved.scene);
   }
-  return checked(validateSessionPackage({ format: "football-formation-session-package", schemaVersion: "1.0",
+  return checked(validateSessionPackage({ format: "football-formation-session-package", schemaVersion: scenes.some(scene => scene.schemaVersion === "1.1") ? "1.1" : "1.0",
     sceneNamespace: base?.sceneNamespace ?? source?.sceneNamespace ?? null, document: exportDocument(next),
     scenes }));
 }

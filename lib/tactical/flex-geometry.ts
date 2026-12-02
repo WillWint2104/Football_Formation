@@ -1,7 +1,7 @@
 import { pathIndex, type PathNode, type PathSegment, type Point, type TacticalPath } from "../domain/tactical-path";
 import { controls, divide } from "./path-geometry";
 
-export type FlexGeometry = Pick<TacticalPath, "root" | "nodes" | "segments" | "options" | "sharedAppearance" | "segmentOverrides">;
+export type FlexGeometry = Pick<TacticalPath, "root" | "nodes" | "segments" | "options" | "sharedAppearance" | "segmentOverrides" | "layer">;
 export type FlexPaths = Readonly<Record<string, FlexGeometry>>;
 export type FlexHandle = { kind: "node"; id: string } | { kind: "control"; id: string; side: "from" | "to" };
 export const MAX_FLEX_NODES = 16;

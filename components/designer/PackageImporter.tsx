@@ -38,7 +38,7 @@ function ReadOnlyDiagrams({ pkg }: { pkg: SessionPackage }) {
 }
 
 /** Explicit package library entry point only. It never replaces or writes the legacy editing draft. */
-export function PackageImporter({ onBusyChange, onStored, onReviewPlan }: { onBusyChange: (busy: boolean) => void; onStored?: () => void; onReviewPlan?: (id: string) => void }) {
+export function PackageImporter({ onBusyChange, onStored, onReviewPlan, localAdvanced = false }: { localAdvanced?: boolean; onBusyChange: (busy: boolean) => void; onStored?: () => void; onReviewPlan?: (id: string) => void }) {
   const [candidate, setCandidate] = useState<SessionPackage | null>(null), [entries, setEntries] = useState<CompanionEntry[]>([]);
   const [inspected, setInspected] = useState<CompanionRead | null>(null), [target, setTarget] = useState<RecoveredCompanion | null>(null);
   const [receipt, setReceipt] = useState<RecoveredCompanion | null>(null), [confirmed, setConfirmed] = useState(false);
@@ -47,7 +47,7 @@ export function PackageImporter({ onBusyChange, onStored, onReviewPlan }: { onBu
   const [directoryLoading, setDirectoryLoading] = useState(true);
   const lock = useRef(false), alive = useRef(true), input = useRef<HTMLInputElement>(null);
   const repo = useRef<ReturnType<typeof browserCompanionRepository> | null>(null);
-  const repository = () => repo.current ??= browserCompanionRepository();
+  const repository = () => repo.current ??= browserCompanionRepository(localAdvanced);
 
   async function refresh() {
     setDirectoryLoading(true);
@@ -59,14 +59,14 @@ export function PackageImporter({ onBusyChange, onStored, onReviewPlan }: { onBu
   }
   useEffect(() => {
     alive.current = true;
-    const repository = browserCompanionRepository(); repo.current = repository;
+    const repository = browserCompanionRepository(localAdvanced); repo.current = repository;
     void repository.list().then((result) => {
       if (!alive.current) return;
       setDirectoryLoading(false);
       if (result.ok) setEntries(result.value); else setDirectoryError(result.error.message);
     });
     return () => { alive.current = false; };
-  }, []);
+  }, [localAdvanced]);
   function begin() { if (lock.current) return false; lock.current = true; setBusy(true); onBusyChange(true); return true; }
   function end() { lock.current = false; if (alive.current) { setBusy(false); onBusyChange(false); } }
 
@@ -79,7 +79,7 @@ export function PackageImporter({ onBusyChange, onStored, onReviewPlan }: { onBu
       const result = previewPackageImport(new TextDecoder("utf-8", { fatal: true }).decode(await files[0].arrayBuffer()));
       if (!result.ok) throw Error(result.diagnostics.slice(0, 6).map((d) => `${d.path.join(".") || "Package"}: ${d.message}`).join(" "));
       if (result.value.document.branding.logo) await verifyLogo(result.value.document.branding.logo);
-      if (alive.current) { setCandidate(result.value); setStatus(result.value.schemaVersion === "1.1" ? "Validated for read-only review." : "Validated. Review the contents and confirm before storing anything."); }
+      if (alive.current) { setCandidate(result.value); setStatus(!localAdvanced && result.value.schemaVersion === "1.1" ? "Validated for read-only review." : "Validated. Review the contents and confirm before storing anything."); }
     } catch (failure) { if (alive.current) { setError(failure instanceof Error ? failure.message : "Package could not be read."); setStatus("Import not applied. Existing local packages and the editing draft are unchanged."); } }
     finally { end(); }
   }
@@ -94,7 +94,7 @@ export function PackageImporter({ onBusyChange, onStored, onReviewPlan }: { onBu
     } finally { end(); }
   }
   async function store() {
-    if (!candidate || candidate.schemaVersion === "1.1" || !confirmed || blocked || !begin()) return;
+    if (!candidate || !localAdvanced && candidate.schemaVersion === "1.1" || !confirmed || blocked || !begin()) return;
     setError("");
     try {
       const result = target ? await repository().save(target.documentId, target.ownerVersion, candidate) : await repository().create(candidate);
@@ -124,9 +124,9 @@ export function PackageImporter({ onBusyChange, onStored, onReviewPlan }: { onBu
       <div className="designer-json-drop"><div><strong>Complete session package</strong><span>football-formation-session-package · maximum 8 MiB</span></div><button type="button" disabled={busy} onClick={() => input.current?.click()}>Choose package file</button><input ref={input} type="file" hidden accept=".json,application/json" aria-label="Choose session and diagrams package" disabled={busy} onChange={(e) => { if (e.target.files?.length) void choose(e.target.files); e.target.value = ""; }} /></div>
       {candidate && <section className="designer-import-preview" aria-label="Package import preview"><p className="calendar-eyebrow">Validated package · not yet stored</p><Summary pkg={candidate} />
         {candidate.schemaVersion === "1.1" && <ReadOnlyDiagrams pkg={candidate} />}
-        {candidate.schemaVersion === "1.0" && <><p>{target ? <>Replace only <strong>{target.package.document.session.name}</strong> · local ID <code>{target.documentId}</code> · base owner v{target.ownerVersion}. Its prior valid snapshot is retained by B2.</> : "Import as a new independent local package. Existing saved packages and the editing draft will remain untouched."}</p>
+        {(localAdvanced || candidate.schemaVersion === "1.0") && <><p>{target ? <>Replace only <strong>{target.package.document.session.name}</strong> · local ID <code>{target.documentId}</code> · base owner v{target.ownerVersion}. Its prior valid snapshot is retained by B2.</> : "Import as a new independent local package. Existing saved packages and the editing draft will remain untouched."}</p>
         <label className="designer-package-confirm"><input type="checkbox" disabled={busy || blocked} checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />{target ? "I confirm replacing this selected local package." : "I confirm storing a new independent local package."}</label></>}
-        <div className="designer-actions">{candidate.schemaVersion === "1.0" && <button type="button" className="calendar-primary" disabled={busy || blocked || !confirmed} onClick={() => void store()}>{busy ? "Working…" : target ? "Confirm replacement & store" : "Confirm & store locally"}</button>}<button type="button" onClick={exportCandidate}>Download validated package</button><button type="button" disabled={busy} onClick={() => { setCandidate(null); setTarget(null); setConfirmed(false); setError(""); setBlocked(false); setStatus("Import cancelled. No saved package or editing draft was replaced."); }}>Cancel package import</button></div>
+        <div className="designer-actions">{(localAdvanced || candidate.schemaVersion === "1.0") && <button type="button" className="calendar-primary" disabled={busy || blocked || !confirmed} onClick={() => void store()}>{busy ? "Working…" : target ? "Confirm replacement & store" : "Confirm & store locally"}</button>}<button type="button" onClick={exportCandidate}>Download validated package</button><button type="button" disabled={busy} onClick={() => { setCandidate(null); setTarget(null); setConfirmed(false); setError(""); setBlocked(false); setStatus("Import cancelled. No saved package or editing draft was replaced."); }}>Cancel package import</button></div>
         {blocked && <section className="designer-package-recovery" aria-label="Import save recovery"><h4>Review saved state before continuing</h4><p>A failed or uncertain save is never retried automatically. Recheck the list, inspect the saved version and download your validated package.</p><button type="button" disabled={busy} onClick={async () => { if (!begin()) return; try { setRechecked(await refresh()); } finally { end(); } }}>Recheck local packages</button><button type="button" disabled={busy || !rechecked} onClick={() => { setTarget(null); setBlocked(false); setConfirmed(false); setError(""); setStatus("New independent copy selected deliberately. Review and confirm again; this may duplicate a save whose acknowledgement was lost."); }}>Review as a new independent copy</button></section>}
       </section>}
       {receipt && <section className="designer-package-receipt" aria-label="Package import success"><h3>Session and diagrams saved locally</h3><p><strong>{receipt.package.document.session.name}</strong> · {receipt.package.scenes.length} saved scene revisions · version {receipt.ownerVersion}</p><p>Review this plan to open an independent editing copy. Your current draft and the imported source stay unchanged until you confirm.</p><details><summary>Import details</summary><p>Local ID: <code>{receipt.documentId}</code></p><p>This receipt records the completed import. Opening rechecks the saved version.</p></details>{onReviewPlan && <button type="button" className="calendar-primary" disabled={busy} onClick={() => onReviewPlan(receipt.documentId)}>Review &amp; open imported plan</button>}<button type="button" onClick={() => download(receipt.packageJson, receipt.package.document.session.name)}>Download stored package</button></section>}
