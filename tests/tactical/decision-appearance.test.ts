@@ -20,7 +20,7 @@ function setup() {
   const track = scene.stages[0].tracks[0];
   assert.ok(track.kind === "annotation" && track.annotation.kind === "arrow");
   const base = arrowAppearanceDefaults(track.annotation.movement);
-  return { scene, key, geometry, track, base, path: pathSchema.parse(asArrowPath(track.annotation, base, geometry)) };
+  return { scene, key, geometry, track, arrow: track.annotation, base, path: pathSchema.parse(asArrowPath(track.annotation, base, geometry)) };
 }
 
 test("scoped changes inherit independently, and copy, paste and reset preserve geometry and siblings", () => {
@@ -121,4 +121,32 @@ test("branches render the same joins in draft and saved diagrams, at full and co
   assert.match(serializeDrawing(print), /data-branch-junction="pivot"/);
   assert.equal(JSON.stringify(saved), raw);
   assert.equal(resolvePathPaint(styled, ["wide"]).appearance(styled.segments[0]).color, common.color);
+});
+
+test("an intersecting branch outline falls back to the same stroke in editor, Viewer and print", () => {
+  const { scene, key, track, arrow, base } = setup();
+  const points = [[1, 1], [9, 9], [12, 10], [14, 8], [12, 4], [9, 2], [3, 7], [1, 12]];
+  const nodes = points.map(([x, y], i) => ({ id: "p" + i, point: "corner" as const, position: { x, y } }));
+  const geometry = {
+    root: "p0", nodes,
+    segments: nodes.slice(1).map((node, i) => ({ id: "s" + i, kind: "line" as const,
+      from: i === 6 ? "p0" : nodes[i].id, to: node.id })),
+    options: [{ id: "overlap", terminal: "p6" }, { id: "wide", terminal: "p7" }],
+  };
+  const style = { ...base, color: "#ffeeaa", body: { kind: "ribbon", profile: "uniform", widthPx: 9 } } as const;
+  const path = pathSchema.parse(asArrowPath(arrow, style, geometry));
+  const saved: TacticalScene = { ...scene, schemaVersion: "1.1", stages: scene.stages.map(stage => ({
+    ...stage, tracks: stage.tracks.map(item => item.id === track.id ? { ...track, annotation: path } : item),
+  })) };
+  // The shared fixture is 105×68 m. A custom frame lets the crossing remain
+  // broad enough to exercise the outline check separately from a tight turn.
+  const frame = { width: 1000, height: 700, fit: "custom" as const,
+    customArea: { origin: { x: 0, y: 0 }, length: 16, width: 13 }, padding: 16 };
+  const viewer = drawScene(saved, { ...frame, screen: { id: "cross-over", mode: "expanded" } });
+  const print = drawScene(saved, frame);
+  const draft = drawScene(scene, { ...frame, arrowPaths: { [key]: geometry }, arrowAppearances: { [key]: style } }, viewer.view);
+  for (const drawing of [viewer, print, draft]) {
+    const stroke = flatten(drawing.nodes).find(node => node.attrs["data-flex-fallback"] === "crossing-outline");
+    assert.equal(stroke?.attrs.stroke, "#ffeeaa");
+  }
 });

@@ -215,7 +215,10 @@ function renderRun(run: Run, view: Projection, scale: number, compact: boolean, 
     }
   } else if (body?.kind === "ribbon" || body?.kind === "channel" || body?.kind === "bevel") {
     const outline = strip(samples, atMostHead, mergedHead);
-    if (inspectOutline && crossesOutline(outline)) return fallback("crossing-outline");
+    // Tight offsets are checked above. For branches inspect the open centreline
+    // here, since merged shoulders and hollow tips may intentionally fold at the neck.
+    if (separateCasing ? crossesOutline(samples.map(sample => sample.p), false) : inspectOutline && crossesOutline(outline))
+      return fallback("crossing-outline");
     if (body.kind === "channel" && finish - startCut > body.wallPx * scale * 6 &&
       widths(startCut) > Math.max(body.wallPx * scale, compact ? 1.0 : 0) * 2.1 && widths(finish) > Math.max(body.wallPx * scale, compact ? 1.0 : 0) * 2.1) {
       const wall = Math.max(body.wallPx * scale, compact ? 1.0 : 0);
@@ -394,14 +397,15 @@ function compositeBranchRuns(runs: SvgNode[], commonOpacity: number | undefined)
     children: [...[...effects.values()].sort((a, b) => String(a.attrs["data-path-effect"]).localeCompare(String(b.attrs["data-path-effect"]))), ...casings, ...faces] }];
 }
 
-/** Test the actual closed outline for crossings between nonadjacent edges. */
-function crossesOutline(outline: Point[]) {
+/** Test crossings between nonadjacent edges of a centreline or outline. */
+function crossesOutline(outline: Point[], closed = true) {
   const points = outline.filter((p, i) => i === 0 || len(sub(p, outline[i - 1])) > 1e-7);
-  if (points.length > 1 && len(sub(points[0], points.at(-1)!)) < 1e-7) points.pop();
+  if (closed && points.length > 1 && len(sub(points[0], points.at(-1)!)) < 1e-7) points.pop();
+  const edges = closed ? points.length : points.length - 1;
   const side = (a: Point, b: Point, c: Point) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-  for (let i = 0; i < points.length; i++) {
+  for (let i = 0; i < edges; i++) {
     const a = points[i], b = points[(i + 1) % points.length];
-    for (let j = i + 2; j < points.length - (i === 0 ? 1 : 0); j++) {
+    for (let j = i + 2; j < edges - (closed && i === 0 ? 1 : 0); j++) {
       const c = points[j], d = points[(j + 1) % points.length];
       if (Math.max(a.x,b.x) < Math.min(c.x,d.x) || Math.max(c.x,d.x) < Math.min(a.x,b.x) ||
         Math.max(a.y,b.y) < Math.min(c.y,d.y) || Math.max(c.y,d.y) < Math.min(a.y,b.y)) continue;
