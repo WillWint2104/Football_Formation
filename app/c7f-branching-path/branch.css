@@ -1,0 +1,30 @@
+@media screen {
+  .branch-pilot .flex-handle[data-flex-shape="junction"]::after {
+    background: #ffe8aa;
+    border-radius: 2px;
+    width: 15px;
+    height: 15px;
+  }
+  .branch-pilot .flex-handle[data-flex-shape="end"]::after {
+    border-radius: 50%;
+    border-color: #0b4365;
+    box-shadow: 0 0 0 2px white, 0 0 0 3px #0b4365;
+  }
+  .branch-pilot .flex-scope-label {
+    margin-block: 5px;
+    font-weight: 750;
+    color: #174a74;
+  }
+  .branch-fixture-nav {
+    display: flex;
+    gap: 6px 14px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    padding-bottom: 6px;
+  }
+  .branch-fixture-nav a {
+    color: #14588d;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}

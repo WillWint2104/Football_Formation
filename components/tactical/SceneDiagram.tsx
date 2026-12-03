@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode, type MouseEvent } from "react";
 import type { Projection } from "@/lib/tactical/viewport";
 import { drawScene, type DrawingOptions, type SceneDrawing } from "@/lib/tactical/drawing";
 import { renderDrawingNode } from "./DrawingNodes";
@@ -20,6 +20,7 @@ type DiagramProps = {
   hideEquipment?: boolean;
   viewer?: { caption?: ReactNode; frameNote?: string; onShowAll?: () => void; overlay?: ReactNode; coachingFrame?: string; contextualDetails?: boolean };
   interaction?: { down: DiagramPointer; move: DiagramPointer; up: DiagramPointer; cancel: (event: PointerEvent<HTMLDivElement>) => void;
+    doubleClick?: (event: MouseEvent<HTMLDivElement>, view: Projection) => void;
     overlay?: (view: Projection) => ReactNode; heldView?: Projection; lostCapture?: (event: PointerEvent<HTMLDivElement>) => void };
 };
 
@@ -75,6 +76,7 @@ export function SceneDiagram({ scene, title, options = {}, screenMode, sizingSec
     onPointerDown={interaction && drawing ? (e) => interaction.down(e, drawing.view) : undefined}
     onPointerMove={interaction && drawing ? (e) => interaction.move(e, drawing.view) : undefined}
     onPointerUp={interaction && drawing ? (e) => interaction.up(e, drawing.view) : undefined}
+    onDoubleClick={interaction?.doubleClick && drawing ? (e) => interaction.doubleClick!(e, drawing.view) : undefined}
     onPointerCancel={interaction?.cancel}
     onLostPointerCapture={interaction?.lostCapture}>
     {compactFallback ? <span className="programme-diagram-available">Diagram in session preview</span> : drawing && size ? <>

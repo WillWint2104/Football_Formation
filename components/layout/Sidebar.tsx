@@ -61,16 +61,17 @@ const navigation: {
 function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
   const programme = ["/calendar", "/team-schedule"].includes(pathname);
-  const authoring = pathname === "/session-designer" || pathname === "/tactical-editor";
+  const appearancePilot = process.env.NODE_ENV === "development" && ["/c7d-arrow-appearance", "/c7e-flexible-path", "/c7f-branching-path", "/c7g-decision-appearance"].includes(pathname);
+  const authoring = pathname === "/session-designer" || pathname === "/tactical-editor" || appearancePilot;
   const primary = ["/sessions", "/lineup", "/presentations", "/coaches"];
   return (
     <nav aria-label="Main navigation" className="flex flex-col gap-2 p-4">
       {navigation.filter(item => !(programme || authoring) || !!onNavigate || !primary.includes(item.href ?? "") || authoring && item.href === "/lineup").map(({ label, href, icon: Icon, planned, aliases }) => {
         const active =
           href !== null &&
-          [href, ...(aliases ?? [])].some(
+          (appearancePilot && href === "/lineup" || [href, ...(aliases ?? [])].some(
             (route) => pathname === route || pathname.startsWith(`${route}/`),
-          );
+          ));
         const content = (
           <>
             <Icon className="size-5 shrink-0" aria-hidden="true" />

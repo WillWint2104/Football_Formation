@@ -114,13 +114,15 @@ function arrowMark(head: Marker, color: string, scale: number): SvgNode[] {
 type Run = { p: Point[]; prefix: number; ink: StrokeAppearance; body: Body | null;
   start?: Head | null; end?: Head | null; startTangent: Point; endTangent: Point };
 
-function renderRun(run: Run, view: Projection, scale: number, compact: boolean): SvgNode[] {
+function renderRun(run: Run, view: Projection, scale: number, compact: boolean, inspectOutline = false, separateCasing = false): SvgNode[] {
   const { ink, body } = run;
   let span = measure(run.p);
   if (span.total < 0.5 || ink.opacity === 0) return [];
   const straight = span;
   const sharpTurn = body && "profile" in body && hasUnsafeTurn(span, body.widthPx * scale / 2);
-  if (sharpTurn) return renderRun({ ...run, body: null }, view, scale, compact);
+  const fallback = (reason: string) => renderRun({ ...run, body: null }, view, scale, compact, false, separateCasing).map((mark, i) =>
+    (inspectOutline || separateCasing) && i === 0 ? { ...mark, attrs: { ...mark.attrs, "data-flex-fallback": reason } } : mark);
+  if (sharpTurn) return fallback("tight-turn");
   if (body?.kind === "wave" || body?.kind === "loft") {
     const shape = body;
     const count = Math.min(192, Math.max(32, Math.ceil(straight.total / 3)));
@@ -213,6 +215,10 @@ function renderRun(run: Run, view: Projection, scale: number, compact: boolean):
     }
   } else if (body?.kind === "ribbon" || body?.kind === "channel" || body?.kind === "bevel") {
     const outline = strip(samples, atMostHead, mergedHead);
+    // Tight offsets are checked above. For branches inspect the open centreline
+    // here, since merged shoulders and hollow tips may intentionally fold at the neck.
+    if (separateCasing ? crossesOutline(samples.map(sample => sample.p), false) : inspectOutline && crossesOutline(outline))
+      return fallback("crossing-outline");
     if (body.kind === "channel" && finish - startCut > body.wallPx * scale * 6 &&
       widths(startCut) > Math.max(body.wallPx * scale, compact ? 1.0 : 0) * 2.1 && widths(finish) > Math.max(body.wallPx * scale, compact ? 1.0 : 0) * 2.1) {
       const wall = Math.max(body.wallPx * scale, compact ? 1.0 : 0);
@@ -249,7 +255,7 @@ function renderRun(run: Run, view: Projection, scale: number, compact: boolean):
       const thick = railPair ? width * 0.28 : width;
       const attrs = { ...pattern, strokeLinecap: (start || end) && ink.pattern !== "dot" ? "butt" : ink.cap };
       if (outline && outline.opacity) nodes.push(line(rail, outline.color, thick + outline.widthPx * scale * 2,
-        { ...attrs, opacity: outline.opacity }));
+        { ...attrs, opacity: outline.opacity, ...(separateCasing && { "data-branch-casing": 1 }) }));
       nodes.push(line(rail, color, thick, attrs));
     }
     if (block) {
@@ -270,7 +276,7 @@ function renderRun(run: Run, view: Projection, scale: number, compact: boolean):
 }
 
 /** Structural owner and paint runs come from the full topology before presentation reveal. */
-export function paintBodies(path: TacticalPath, view: Projection, scale: number, compact: boolean, reveal?: readonly string[]) {
+export function paintBodies(path: TacticalPath, view: Projection, scale: number, compact: boolean, reveal?: readonly string[], inspectOutline = false) {
   const { nodes, outgoing, incoming, owner, shown, appearance } = resolvePathPaint(path, reveal);
   const terminals = new Set(path.options.map(option => option.terminal));
   const edgePlans = new Map(path.segments.map(edge => {
@@ -297,8 +303,14 @@ export function paintBodies(path: TacticalPath, view: Projection, scale: number,
       stack.push(edge.to);
     }
   }
-  const rootEdge = outgoing.get(path.root)![0]?.id;
+  const rootEdges = outgoing.get(path.root)!;
+  const rootEdge = rootEdges[0]?.id;
+  const rootFork = rootEdges.length > 1;
+  const joins = path.options.length > 1;
+  const authoredOpacity = path.segments.map(edge => edgePlans.get(edge.id)!.ink.opacity);
+  const commonOpacity = authoredOpacity.every(alpha => alpha === authoredOpacity[0]) ? authoredOpacity[0] : undefined;
   const runs: SvgNode[] = [];
+  const fallbackEdges = new Set<string>();
   for (const item of edgePlans.values()) {
     if (!shown.has(item.edge.to)) continue;
     const parent = incoming.get(item.edge.from);
@@ -314,16 +326,100 @@ export function paintBodies(path: TacticalPath, view: Projection, scale: number,
       last = candidate;
     }
     const children = renderRun({ p, prefix: prefix.get(item.edge.from)!, ink: item.ink, body: item.body,
-      start: item.edge.id === rootEdge ? displayHead(path.appearance.startHead, scale, compact) : null,
+      start: !rootFork && item.edge.id === rootEdge ? displayHead(path.appearance.startHead, scale, compact) : null,
       end: terminals.has(last.edge.to) ? last.ink.endHead : null,
-      startTangent: item.startTangent, endTangent: last.endTangent }, view, scale, compact);
+      startTangent: item.startTangent, endTangent: last.endTangent }, view, scale, compact, inspectOutline, joins);
+    if (joins && children.some(child => child.attrs["data-flex-fallback"])) for (const id of ids) fallbackEdges.add(id);
     runs.push({ tag: "g", attrs: { "data-path-segments": ids.join(" "), "data-path-body": item.body?.kind ?? "stroke",
       ...(item.branch ? { "data-path-option": item.branch } : {}), opacity: item.ink.opacity }, children: bodyEffects(children, item.ink, scale) });
   }
-  return runs;
+  if (!joins) return runs;
+
+  const joints: SvgNode[] = [];
+  for (const [id, node] of nodes) {
+    const stem = incoming.get(id);
+    if (!stem || !shown.has(id) || outgoing.get(id)!.length < 2) continue;
+    const { ink, body } = edgePlans.get(stem.id)!;
+    if (!ink.opacity) continue;
+    // The incoming stem owns the join even when only one of its destinations is revealed.
+    const width = !fallbackEdges.has(stem.id) && body && "profile" in body
+      ? profileWidth(body.profile, body.widthPx * scale, 1) : ink.strokeWidthPx * scale;
+    const at = worldToScreen(node.position, view);
+    const color = compact && ink.body?.kind === "channel" ? shade(ink.color, "#ffffff", 0.24) : ink.color;
+    const patch: SvgNode = { tag: "circle", attrs: { cx: at.x, cy: at.y, r: width / 2,
+      fill: color, ...casing(ink, scale), "data-branch-junction": id } };
+    joints.push({ tag: "g", attrs: { opacity: ink.opacity }, children: bodyEffects([patch], ink, scale) });
+  }
+  const start = rootFork && shown.has(path.root) && displayHead(path.appearance.startHead, scale, compact);
+  if (start) {
+    const first = edgePlans.get(rootEdges[0].id)!;
+    const ink = path.appearance;
+    const head = marker(first.p[0], first.startTangent, start, scale, first.length * .54);
+    if (ink.opacity && head.length > .15)
+      runs.push({ tag: "g", attrs: { opacity: ink.opacity }, children: bodyEffects(arrowMark(head, ink.color, scale), ink, scale) });
+  }
+  return compositeBranchRuns([...joints, ...runs], start && path.appearance.opacity !== commonOpacity ? undefined : commonOpacity);
 }
 
 
+
+/** Paint casings and effects behind every face so fork caps cannot cut across another run. */
+function compositeBranchRuns(runs: SvgNode[], commonOpacity: number | undefined): SvgNode[] {
+  const groupAlpha = commonOpacity ?? 1;
+  const effects = new Map<string, SvgNode>(), casings: SvgNode[] = [], faces: SvgNode[] = [];
+  for (const run of runs) {
+    const opacity = commonOpacity === undefined ? Number(run.attrs.opacity) : 1;
+    const face: SvgNode[] = [], rim: SvgNode[] = [];
+    const pass = new Map<string, number>();
+    for (const child of run.children ?? []) {
+      if (child.attrs["data-path-effect"]) {
+        const alpha = Number(child.attrs.opacity) * opacity;
+        const kind = String(child.attrs["data-path-effect"]), index = pass.get(kind) ?? 0;
+        pass.set(kind, index + 1);
+        const signature = JSON.stringify([kind, index, child.attrs.transform ?? "", alpha,
+          child.children?.[0]?.attrs.stroke]);
+        const layer = effects.get(signature) ?? { ...child, attrs: { ...child.attrs, opacity: alpha }, children: [] };
+        layer.children!.push(...(child.children ?? []));
+        effects.set(signature, layer);
+      } else if (child.attrs["data-branch-casing"] || child.attrs.fill === "none" && child.tag === "path" && child.attrs.strokeOpacity) {
+        rim.push(child);
+      } else if (child.attrs.fill && child.attrs.fill !== "none" && child.attrs.strokeOpacity) {
+        const { stroke, strokeWidth, strokeOpacity, strokeLinejoin, ...attrs } = child.attrs;
+        const decoration = Object.fromEntries(Object.entries(attrs).filter(([name]) => !name.startsWith("data-")));
+        rim.push({ ...child, attrs: { ...decoration, fill: "none", stroke, strokeWidth, strokeOpacity, strokeLinejoin } });
+        face.push({ ...child, attrs });
+      } else face.push(child);
+    }
+    if (rim.length) casings.push({ tag: "g", attrs: { opacity }, children: rim });
+    if (face.length) faces.push({ ...run, attrs: { ...run.attrs, opacity }, children: face });
+  }
+  return [{ tag: "g", attrs: { opacity: groupAlpha, "data-branch-composite": 1 },
+    children: [...[...effects.values()].sort((a, b) => String(a.attrs["data-path-effect"]).localeCompare(String(b.attrs["data-path-effect"]))), ...casings, ...faces] }];
+}
+
+/** Test crossings between nonadjacent edges of a centreline or outline. */
+function crossesOutline(outline: Point[], closed = true) {
+  const points = outline.filter((p, i) => i === 0 || len(sub(p, outline[i - 1])) > 1e-7);
+  if (closed && points.length > 1 && len(sub(points[0], points.at(-1)!)) < 1e-7) points.pop();
+  const edges = closed ? points.length : points.length - 1;
+  const side = (a: Point, b: Point, c: Point) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  for (let i = 0; i < edges; i++) {
+    const a = points[i], b = points[(i + 1) % points.length];
+    for (let j = i + 2; j < edges - (closed && i === 0 ? 1 : 0); j++) {
+      const c = points[j], d = points[(j + 1) % points.length];
+      if (Math.max(a.x,b.x) < Math.min(c.x,d.x) || Math.max(c.x,d.x) < Math.min(a.x,b.x) ||
+        Math.max(a.y,b.y) < Math.min(c.y,d.y) || Math.max(c.y,d.y) < Math.min(a.y,b.y)) continue;
+      const abC = side(a, b, c), abD = side(a, b, d), cdA = side(c, d, a), cdB = side(c, d, b);
+      if (abC * abD < -1e-10 && cdA * cdB < -1e-10) return true;
+      if (Math.max(Math.abs(abC), Math.abs(abD), Math.abs(cdA), Math.abs(cdB)) < 1e-9) {
+        const axis = Math.abs(a.x - b.x) > Math.abs(a.y - b.y) ? "x" : "y";
+        if (Math.min(Math.max(a[axis], b[axis]), Math.max(c[axis], d[axis])) -
+          Math.max(Math.min(a[axis], b[axis]), Math.min(c[axis], d[axis])) > 1e-7) return true;
+      }
+    }
+  }
+  return false;
+}
 
 /** Unsafe offsets fall back to a thin native stroke while retaining the exact plan and tip. */
 function hasUnsafeTurn(span: Span, radius: number) {

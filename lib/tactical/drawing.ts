@@ -1,6 +1,9 @@
+import { flexOptionSegments, segmentControls, type FlexPaths } from "./flex-geometry";
+import { arrowAppearanceDefaults, arrowAppearanceKey, asArrowPath, paintArrowAppearance, type ArrowAppearances } from "./arrow-appearance-preview";
 import { paintBodies } from "./path-bodies";
-import { paintPath, pathInkPadding, usesPathBody } from "./path-paint";
+import { paintPath, pathInkPadding, resolvePathPaint, usesPathBody } from "./path-paint";
 import { pathBounds } from "./path-geometry";
+import type { TacticalPath } from "../domain/tactical-path";
 import type { TacticalEntity, TacticalScene, TrainingArea } from "../domain/tactical-scene";
 import { evaluateScene, prepareScene, type Point } from "./evaluate";
 import { fitViewport, metricGrid, worldToScreen, equipmentFootprint, screenRectangle, type FitMode, type Camera, type Projection, type Rotation } from "./viewport";
@@ -12,7 +15,7 @@ import { boxesOverlap, grassGrain, numberInk, screenCoachingPalette, screenGlyph
 export const TACTICAL_RENDERER_VERSION = "svg-2d/1.3.0";
 
 export type SvgNode = { tag: "g" | "rect" | "line" | "circle" | "path" | "polyline" | "polygon" | "text" | "title" | "defs" | "pattern" | "linearGradient" | "stop"; attrs: Record<string, string | number>; children?: SvgNode[]; text?: string };
-export type DrawingOptions = { pathReveal?: { stageId: string; trackId: string; optionIds: readonly string[] }; surface?: "transparent"; areaLabels?: boolean; width: number; height: number; padding?: number; fit?: FitMode; exerciseArea?: TrainingArea; authoredArea?: TrainingArea; customArea?: TrainingArea; camera?: Camera; seconds?: number; poseStageId?: string; gridMetres?: number; guides?: boolean; labels?: boolean; paths?: "stage" | "active" | "none"; markings?: "auto" | "football" | "boundary" | "none"; rotation?: Rotation; setPieceFocus?: "delivery" | "box"; contextMask?: boolean; selectedIds?: string[]; ghosts?: { id: string; position: Point; label: string }[]; paint?: "coaching-light"; screen?: { mode: DiagramSize; id: string; sizingSeconds?: number; inspected?: string; viewer?: boolean; labelArea?: TrainingArea } };
+export type DrawingOptions = { arrowFocus?: { key: string; segments: readonly string[] }; arrowPaths?: FlexPaths; decisionPreview?: { key: string; optionId?: string; labels: boolean }; arrowAppearances?: ArrowAppearances; pathReveal?: { stageId: string; trackId: string; optionIds: readonly string[] }; surface?: "transparent"; areaLabels?: boolean; width: number; height: number; padding?: number; fit?: FitMode; exerciseArea?: TrainingArea; authoredArea?: TrainingArea; customArea?: TrainingArea; camera?: Camera; seconds?: number; poseStageId?: string; gridMetres?: number; guides?: boolean; labels?: boolean; paths?: "stage" | "active" | "none"; markings?: "auto" | "football" | "boundary" | "none"; rotation?: Rotation; setPieceFocus?: "delivery" | "box"; contextMask?: boolean; selectedIds?: string[]; ghosts?: { id: string; position: Point; label: string }[]; paint?: "coaching-light"; screen?: { mode: DiagramSize; id: string; sizingSeconds?: number; inspected?: string; viewer?: boolean; labelArea?: TrainingArea } };
 export type DiagramDetail = { id: string; kind: "annotation" | "player"; text: string };
 export type SceneDrawing = { nodes: SvgNode[]; view: Projection; sceneId: string; revision: number; seconds: number; stage: string | null; gridSpacing: number | null; clippedEntities: number; croppedDetails: number; outsideField: number; labelCollisions: number; anchors: { id: string; world: Point; screen: Point }[]; screen?: { numberSize: number; playerDiameter: number; numbersHidden: boolean; crowded: boolean; playerOverlaps: number; deferredLabels: number; details: DiagramDetail[] } };
 const node = (tag: SvgNode["tag"], attrs: SvgNode["attrs"], text?: string, children?: SvgNode[]): SvgNode => ({ tag, attrs, ...(text === undefined ? {} : { text }), ...(children ? { children } : {}) });
@@ -227,6 +230,30 @@ export function drawScene(input: unknown, options: DrawingOptions, heldView?: Pr
     else deferredLabels++;
     return box;
   };
+  const placeDecisionLabels = (path: TacticalPath, visible?: readonly string[]) => {
+    const { nodes, incoming, appearance } = resolvePathPaint(path);
+    const branched = path.options.length > 1;
+    const anchors = path.options.map(option => {
+      const at = p(nodes.get(option.terminal)!.position);
+      if (!branched) return boxAround(at, 6);
+      const head = appearance(incoming.get(option.terminal)!).endHead;
+      const reach = head ? Math.max(head.lengthPx, head.widthPx / 2) * pathScale : 8;
+      return boxAround(at, Math.max(8, reach));
+    });
+    if (branched) boxes.push(...anchors);
+    for (const [index, option] of path.options.entries()) {
+      if (!option.label || visible && !visible.includes(option.id)) continue;
+      const value = shorten(option.label, Math.max(1, Math.min(36, Math.floor((labelWidth - 25) / 6))));
+      const w = value.length * 6 + 12;
+      const box = placeScreen(anchors[index], w, 18);
+      const preferred = branched && option.role === "preferred";
+      if (box) labels.push(node("g", { "data-path-option-label": option.id, pointerEvents: "none",
+        ...(branched && option.role && { "data-decision-role": option.role }) }, undefined,
+        [node("rect", { x: box.x, y: box.y, width: w, height: 18, rx: 4, fill: c.ink, fillOpacity: .94,
+          ...(preferred && { stroke: "#e7f4a8", strokeWidth: 1.2 }) }),
+          text({ x: box.x + 6, y: box.y + 12.5 }, value), title(option.label)]));
+    }
+  };
   for (const track of evaluated.annotations) {
     const a = track.annotation;
     if (a.kind === "area") {
@@ -247,8 +274,32 @@ export function drawScene(input: unknown, options: DrawingOptions, heldView?: Pr
         : place([at.y + 4, at.y - 42, at.y + a.area.width * view.scale - 23, at.y + 24, at.y + a.area.width * view.scale - 46, 4, view.height - 24].flatMap((y) => [at.x + 7, at.x + a.area.length * view.scale - w - 7, at.x + (a.area.length * view.scale - w) / 2].map((x) => ({ x, y, w, h: 17 }))));
       if (!box) continue;
       labels.push(node("g", profile ? { pointerEvents: "none" } : {}, undefined, [node("rect", { x: box.x, y: box.y, width: box.w, height: viewer ? 21 : 17, rx: viewer ? 5 : 3, fill: c.outline, fillOpacity: 0.9, ...(viewer ? { stroke: c.line, strokeOpacity: .33 } : {}) }), text({ x: box.x + 5, y: box.y + (viewer ? 14 : 12) }, value, viewer ? { fontSize: 11, fontWeight: 600 } : { fontSize: 10 }), title(a.label)]));
-    } else if (a.kind === "arrow" && options.paths !== "none") overlays.push(node("g", { "data-annotation-id": track.id }, undefined, [node("polyline", { points: [p(a.from), p(a.to)].map((q) => `${q.x},${q.y}`).join(" "), fill: "none", stroke: c.outline, strokeOpacity: 0, strokeWidth: 12, pointerEvents: "stroke" }), ...arrow([p(a.from), p(a.to)], a.movement, c)]));
-    else if (a.kind === "note") {
+    } else if (a.kind === "arrow" && options.paths !== "none") {
+      const key = (options.arrowPaths || options.arrowAppearances) && evaluated.stage
+        ? arrowAppearanceKey(evaluated.stage.id, track.id) : undefined;
+      const geometry = key ? options.arrowPaths?.[key] : undefined;
+      const appearance = key ? options.arrowAppearances?.[key] : undefined;
+      const preview = key && key === options.decisionPreview?.key ? options.decisionPreview : undefined;
+      const shown = preview?.optionId ? [preview.optionId] : undefined;
+      const style = appearance ?? arrowAppearanceDefaults(a.movement);
+      const glyph = geometry || appearance && Math.hypot(a.to.x - a.from.x, a.to.y - a.from.y) > .000001
+        ? paintArrowAppearance(a, style, view, compact, geometry, shown)
+        : arrow([p(a.from), p(a.to)], a.movement, c);
+      if (geometry && preview?.labels && !compact) placeDecisionLabels(asArrowPath(a, style, geometry), shown);
+      const hit = { fill: "none", stroke: c.outline, strokeOpacity: 0, strokeWidth: 12, pointerEvents: "stroke" };
+      const shownSegments = geometry && preview?.optionId ? flexOptionSegments(geometry).get(preview.optionId) : undefined;
+      const targets = geometry ? geometry.segments.filter(segment => !shownSegments || shownSegments.has(segment.id)).map(segment => {
+        const [a, b, c, d] = segmentControls(geometry, segment).map(p).map(q => `${q.x},${q.y}`);
+        return node("path", { ...hit, "data-flex-segment": segment.id, d: segment.kind === "line" ? `M${a} L${d}` : `M${a} C${b} ${c} ${d}` });
+      }) : [node("polyline", { points: [p(a.from), p(a.to)].map(q => `${q.x},${q.y}`).join(" "), ...hit })];
+      const focus = geometry && key === options.arrowFocus?.key
+        ? targets.filter(target => options.arrowFocus!.segments.includes(String(target.attrs["data-flex-segment"])))
+          .map(target => node("path", { d: target.attrs.d, fill: "none", stroke: "#79ccff", strokeWidth: 18,
+            strokeOpacity: .42, strokeLinecap: "round", pointerEvents: "none", "data-flex-focus": target.attrs["data-flex-segment"] }))
+        : [];
+      overlays.push(node("g", { "data-annotation-id": track.id, ...(appearance && { "data-arrow-appearance": "preview" }),
+        ...(geometry && { "data-flex-path": geometry.nodes.length, "data-flex-options": geometry.options.length }) }, undefined, [...focus, ...targets, ...glyph]));
+    } else if (a.kind === "note") {
       const key = `annotation:${track.id}`, at = p(a.position);
       if (profile && !compact) details.push({ id: key, kind: "annotation", text: a.text });
       if (!inFrame(at, 0)) continue;
@@ -271,21 +322,11 @@ export function drawScene(input: unknown, options: DrawingOptions, heldView?: Pr
   if (options.paths !== "none") for (const { id, path } of styled) {
     const visible = reveal?.trackId === id ? reveal.optionIds : undefined;
     const labelsOn = !compact && options.labels !== false;
-    const body = usesPathBody(path);
+    const body = usesPathBody(path) || path.options.length > 1;
     const marks = body
       ? paintBodies(path, view, pathScale, compact, visible)
       : paintPath(path, view, visible, labelsOn, pathScale, compact);
-    if (body && labelsOn) for (const option of path.options) {
-      if (option.label && (!visible || visible.includes(option.id))) {
-        const at = p(path.nodes.find(point => point.id === option.terminal)!.position);
-        const value = shorten(option.label, Math.max(1, Math.min(36, Math.floor((labelWidth - 25) / 6))));
-        const w = value.length * 6 + 12;
-        const box = placeScreen(boxAround(at, 6), w, 18);
-        if (box) labels.push(node("g", { "data-path-option-label": option.id, pointerEvents: "none" }, undefined,
-          [node("rect", { x: box.x, y: box.y, width: w, height: 18, rx: 4, fill: c.ink, fillOpacity: .94 }),
-            text({ x: box.x + 6, y: box.y + 12.5 }, value), title(option.label)]));
-      }
-    }
+    if (body && labelsOn) placeDecisionLabels(path, visible);
     overlays.push(node("g", { "data-path-id": id, "data-path-stage": evaluated.stage!.id, pointerEvents: "none" }, undefined, marks));
   }
   if (options.paths !== "none") for (const path of evaluated.paths) if (!evaluated.hiddenEntityIds.includes(path.entityId) && (options.paths !== "active" || path.active)) overlays.push(...arrow(path.points.map(p), path.movement, c));

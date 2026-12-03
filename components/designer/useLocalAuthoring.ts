@@ -17,8 +17,8 @@ function returnReference(context: LocalAuthoringContext | null) {
   if (context) url.searchParams.set(AUTHORING_QUERY, encodeAuthoringContext(context)); else url.searchParams.delete(AUTHORING_QUERY);
   window.history.replaceState(null, "", url);
 }
-export function useLocalAuthoring(draft: ReturnType<typeof useDesignerDraft>, diagrams: ActivityDiagramsController) {
-  const repository = useMemo(() => browserCompanionRepository(), []);
+export function useLocalAuthoring(draft: ReturnType<typeof useDesignerDraft>, diagrams: ActivityDiagramsController, localAdvanced = false) {
+  const repository = useMemo(() => browserCompanionRepository(localAdvanced), [localAdvanced]);
   const [work, setWork] = useState<Work | null>(null), [recover, setRecover] = useState<LocalAuthoringContext | null>(null);
   const [message, setMessage] = useState(""), [busy, setBusy] = useState(false), [failed, setFailed] = useState(false), [dirty, setDirty] = useState(false);
   const [backup, setBackup] = useState<SessionPackage | null>(null);
@@ -74,7 +74,7 @@ export function useLocalAuthoring(draft: ReturnType<typeof useDesignerDraft>, di
     await run(async (token) => {
       setFailed(false); setBackup(null); const before = structuredClone(getCurrent()), origin = await diagrams.prepareAuthoring(); live(token);
       if (!sameDocument(before, getCurrent()) || !isDraftCurrent()) throw new Error("The session changed while opening the editor.");
-      const opened = await beginLocalAuthoring(origin, before, activityId, index, area ? { length: area.length, width: area.width } : undefined); live(token); await unchanged(opened.context);
+      const opened = await beginLocalAuthoring(origin, before, activityId, index, area ? { length: area.length, width: area.width } : undefined, localAdvanced); live(token); await unchanged(opened.context);
       returnReference(opened.context); setWork({ context: opened.context, initial: opened.initial, base: opened.package, view: "editor" });
       setRecover(null); setSeconds(String(opened.context.seconds)); setDirty(false);
       setMessage(index === null ? "Create a local diagram. Save a local copy before returning to the activity." : "You are editing a local copy. The imported scene and current attachment stay unchanged until acceptance.");
@@ -86,7 +86,7 @@ export function useLocalAuthoring(draft: ReturnType<typeof useDesignerDraft>, di
     await run(async (token) => {
       await unchanged(captured.context); await exactSnapshot(repository, captured.context.origin);
       const previous = captured.context.candidate ? (await verifyLocalCandidate(repository, captured.context)).candidate : null;
-      const pkg = candidatePackage(captured.base, previous?.package ?? null, captured.context, scene);
+      const pkg = candidatePackage(captured.base, previous?.package ?? null, captured.context, scene, localAdvanced);
       live(token); await unchanged(captured.context);
       setBackup(pkg);
       const result = previous ? await repository.save(previous.documentId, previous.ownerVersion, pkg) : await repository.create(pkg);
@@ -134,6 +134,6 @@ export function useLocalAuthoring(draft: ReturnType<typeof useDesignerDraft>, di
     setMessage("Local editing cancelled. No attachment was changed by cancellation. Saved candidates remain in Saved local plans; inspect their contents before deliberate recovery.");
   }
   function resume() { if (work && !busy && !failed) { setWork({ ...work, view: "editor" }); setDirty(false); setMessage("Editing the verified saved local copy. Save another revision before returning; the source attachment remains unchanged."); } }
-  return { work, recover, message, busy, failed, dirty, setDirty, seconds, setSeconds, start, save, review, accept, cancel, resume, backup };
+  return { localAdvanced, work, recover, message, busy, failed, dirty, setDirty, seconds, setSeconds, start, save, review, accept, cancel, resume, backup };
 }
 export type LocalAuthoringController = ReturnType<typeof useLocalAuthoring>;

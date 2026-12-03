@@ -41,8 +41,8 @@ export async function exactSnapshot(repository: CompanionRepository, expected: L
   if (s.ownerVersion !== expected.version || s.sha256 !== expected.digest) throw new Error("A local plan changed in another tab. Cancel and review its saved version; no automatic merge was attempted.");
   return s;
 }
-export async function beginLocalAuthoring(origin: RecoveredCompanion, document: DesignerDocument, activityId: string, index: number | null, confirmedSize?: { length: number; width: number }) {
-  if (origin.package.schemaVersion !== "1.0") throw new Error(READ_ONLY_SCENE_MESSAGE);
+export async function beginLocalAuthoring(origin: RecoveredCompanion, document: DesignerDocument, activityId: string, index: number | null, confirmedSize?: { length: number; width: number }, localAdvanced = false) {
+  if (!localAdvanced && origin.package.schemaVersion !== "1.0") throw new Error(READ_ONLY_SCENE_MESSAGE);
   const pkg = attachmentCandidate(document, origin.package), activity = pkg.document.session.activities.find((a) => a.id === activityId);
   if (!activity) throw new Error("The selected activity no longer exists.");
   if (index !== null && (!Number.isInteger(index) || !activity.diagrams[index])) throw new Error("The selected attachment no longer exists.");
@@ -83,13 +83,14 @@ export async function verifyLocalCandidate(repository: CompanionRepository, cont
   return { origin, candidate, scene: family.at(-1)! };
 }
 /** Candidate saves retain the complete source and all prior native revisions; no attachment changes. */
-export function candidatePackage(base: SessionPackage, previous: SessionPackage | null, context: LocalAuthoringContext, scene: TacticalScene): SessionPackage {
-  if (base.schemaVersion !== "1.0" || previous?.schemaVersion === "1.1" || containsReadOnlyScenes([scene])) throw new Error(READ_ONLY_SCENE_MESSAGE);
+export function candidatePackage(base: SessionPackage, previous: SessionPackage | null, context: LocalAuthoringContext, scene: TacticalScene, localAdvanced = false): SessionPackage {
+  if (!localAdvanced && (base.schemaVersion !== "1.0" || previous?.schemaVersion === "1.1" || containsReadOnlyScenes([scene]))) throw new Error(READ_ONLY_SCENE_MESSAGE);
   if (scene.id !== context.sceneId || scene.organizationId !== context.namespace) throw new Error("The editor scene identity or namespace changed.");
   const revisions = previous?.scenes.filter((s) => s.id === context.sceneId) ?? [];
   const next = { ...structuredClone(scene), revision: revisions.length + 1 };
   prepareScene(next);
-  return checkedPackage({ ...structuredClone(base), sceneNamespace: context.namespace, scenes: [...structuredClone(previous?.scenes ?? base.scenes), next] });
+  const scenes = [...structuredClone(previous?.scenes ?? base.scenes), next];
+  return checkedPackage({ ...structuredClone(base), sceneNamespace: context.namespace, schemaVersion: containsReadOnlyScenes(scenes) ? "1.1" : "1.0", scenes });
 }
 export function acceptedLocalPackage(document: DesignerDocument, candidate: SessionPackage, context: LocalAuthoringContext, scene: TacticalScene, seconds: number) {
   if (!Number.isFinite(seconds) || seconds < 0 || seconds > sceneDuration(scene)) throw new Error(`Choose an explicit representative time between 0 and ${sceneDuration(scene)} seconds. The previous time was not clamped or reset.`);

@@ -30,6 +30,6 @@ export function LibraryEditor({ source, kind, isNew, historical, navigating, onS
     {error && <p role="alert" className="coaching-notice">{error}</p>}
     <div className="coaching-save-bar"><button className="calendar-primary" disabled={historical || busy || loading || blocked || navigating || !dirty}>Save {kind === "session" ? "template" : "exercise"}</button>
       <button type="button" disabled={historical || busy || navigating || !dirty} onClick={() => setDraft(structuredClone(source))}>Revert draft</button></div>
-    <p className="calendar-muted coaching-fine">{mode === "sample" ? "Sample changes are memory-only and disappear on reload." : "Saves an immutable version through organisation storage."}</p>
+    <p className="calendar-muted coaching-fine">{mode === "sample" ? "Sample changes are memory-only and disappear on reload." : mode === "local" ? "Saves a new immutable version in this browser." : "Saves an immutable version through organisation storage."}</p>
   </form>;
 }

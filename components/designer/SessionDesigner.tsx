@@ -46,8 +46,8 @@ function ActivityThumbnail({ scene, pin }: { scene?: TacticalScene; pin?: Sessio
 }
 
 /** Fully local import/edit/brand/export flow; no authenticated APIs or saved revision engine is invoked. */
-export function SessionDesigner() {
-  const draft = useDesignerDraft();
+export function SessionDesigner({ localAdvanced = false }: { localAdvanced?: boolean }) {
+  const draft = useDesignerDraft(localAdvanced);
   const { document, update, ready, saveState } = draft;
   const shortSaveState = /^(Draft (?:saved in|recovered from) this browser) · /.exec(saveState)?.[1];
   const [view, setView] = useState<"import" | "edit" | "preview" | "overview">("import"), [epoch, setEpoch] = useState(0);
@@ -59,9 +59,9 @@ export function SessionDesigner() {
   const diagramSelection = useRef(new Map<string, number>());
   const [selectionVersion, setSelectionVersion] = useState(0);
   const editorRef = useRef<HTMLElement>(null), brandButton = useRef<HTMLButtonElement>(null);
-  const diagrams = useActivityDiagrams(draft, () => { setEpoch((n) => n + 1); setSelected(""); setView("edit"); });
+  const diagrams = useActivityDiagrams(draft, () => { setEpoch((n) => n + 1); setSelected(""); setView("edit"); }, localAdvanced);
   const exactScenes = useMemo(() => new Map(diagrams.active?.package.scenes.map(scene => [JSON.stringify([scene.id, scene.revision]), scene])), [diagrams.active?.package]);
-  const authoring = useLocalAuthoring(draft, diagrams);
+  const authoring = useLocalAuthoring(draft, diagrams, localAdvanced);
   useDesignerNavigation({ ready, checking: diagrams.checking, blocked: diagrams.blocked, document, ownerId: diagrams.active?.documentId ?? null, ownerVersion: diagrams.active?.ownerVersion ?? null,
     view, setView, selected, setSelected, selection: diagramSelection, selectionVersion });
   const content = toSessionContent(document), totals = activityTotals(content.activities);
@@ -135,7 +135,7 @@ export function SessionDesigner() {
     </>} />
     {view !== "edit" && sessionActions}
     {!!errors.length && <div role="alert" className="designer-error-list" data-no-print><strong>Complete these fields before exporting or printing</strong><ul>{errors.map((error, i) => <li key={i}>{error}</li>)}</ul><button type="button" onClick={() => setView("edit")}>Return to editor</button></div>}
-    <fieldset disabled={!ready} className="designer-main-fieldset" data-no-print hidden={view !== "import"}><JsonImporter onStored={() => void diagrams.browse()} onReviewPlan={async (id) => { await diagrams.inspect(id); setView("edit"); requestAnimationFrame(() => window.document.querySelector<HTMLElement>(".diagram-recovery h3")?.focus()); }} onAccept={(next) => { diagrams.detach(true); update(structuredClone(next)); setEpoch((n) => n + 1); setErrors([]); setView("edit"); heading.current?.focus(); }} /></fieldset>
+    <fieldset disabled={!ready} className="designer-main-fieldset" data-no-print hidden={view !== "import"}><JsonImporter localAdvanced={localAdvanced} onStored={() => void diagrams.browse()} onReviewPlan={async (id) => { await diagrams.inspect(id); setView("edit"); requestAnimationFrame(() => window.document.querySelector<HTMLElement>(".diagram-recovery h3")?.focus()); }} onAccept={(next) => { diagrams.detach(true); update(structuredClone(next)); setEpoch((n) => n + 1); setErrors([]); setView("edit"); heading.current?.focus(); }} /></fieldset>
     {view === "overview" && <SessionOverview document={document} onActivity={(id) => { setSelected(id); setView("edit"); }} onDetails={() => { setView("edit"); requestAnimationFrame(() => { const details = editorRef.current?.querySelector<HTMLDetailsElement>(".designer-session-details"); if (details) { details.open = true; details.querySelector("input")?.focus(); } }); }} />}
     <div className={`designer-edit-layout ${view === "preview" ? "designer-preview-layout" : ""}`} hidden={view === "import" || view === "overview"}>
       <section ref={editorRef} className="designer-editor" aria-label="Local session editor" hidden={view !== "edit"} data-no-print>

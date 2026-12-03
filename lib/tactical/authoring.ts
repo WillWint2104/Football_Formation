@@ -2,15 +2,18 @@ import { type TacticalScene, type TacticalEntity, type FieldContext, type Traini
 import { prepareScene, type AnnotationTrack, type Point } from "./evaluate";
 import { translateScene } from "./translate";
 
-export type History = { past: TacticalScene[]; present: TacticalScene; future: TacticalScene[] };
+export type History<T = TacticalScene> = { past: T[]; present: T; future: T[] };
+
 /** Keep at most fifty immutable undo snapshots; a new edit invalidates redo. */
+export function recordSnapshot<T>(history: History<T>, next: T, before = history.present): History<T> {
+  if (JSON.stringify(next) === JSON.stringify(before)) return { ...history, present: next };
+  return { past: [...history.past, structuredClone(before)].slice(-50), present: next, future: [] };
+}
 export function recordEdit(history: History, next: TacticalScene, before = history.present): History {
-  const parsed = prepareScene(next);
-  if (JSON.stringify(parsed) === JSON.stringify(before)) return { ...history, present: parsed };
-  return { past: [...history.past, structuredClone(before)].slice(-50), present: parsed, future: [] };
+  return recordSnapshot(history, prepareScene(next), before);
 }
 /** Undo/redo swaps snapshots without allocating or publishing saved revisions. */
-export function travel(history: History, direction: "undo" | "redo"): History {
+export function travel<T>(history: History<T>, direction: "undo" | "redo"): History<T> {
   if (direction === "undo") return history.past.length ? { past: history.past.slice(0, -1), present: history.past.at(-1)!, future: [history.present, ...history.future] } : history;
   return history.future.length ? { past: [...history.past, history.present].slice(-50), present: history.future[0], future: history.future.slice(1) } : history;
 }
