@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { presentationFixture } from "../presentations/fixture";
 import { blankPresentation, createBlock, validatePresentation } from "../../lib/presentations/contracts";
@@ -13,7 +13,9 @@ async function main() {
         create schema auth; create table auth.users(id uuid primary key);
         create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
         grant usage on schema auth,public to anon,authenticated,service_role; insert into auth.users values ('${actor}');`);
-      for (const path of ["supabase/migrations/202610260001_coaching_persistence.sql", "supabase/migrations/202610280001_presentations.sql"]) await db.exec(await readFile(path, "utf8"));
+      const directory = "supabase/migrations";
+      for (const file of (await readdir(directory)).filter(name => name.endsWith(".sql")).sort())
+        await db.exec(await readFile(`${directory}/${file}`, "utf8"));
       const bundle = presentationFixture(), org = bundle.organizationId, scene = bundle.scenes[1];
       await db.query("insert into public.organizations(id,name) values ($1,'Restart review')", [org]);
       await db.query("insert into public.organization_memberships(organization_id,user_id,role) values ($1,$2,'owner')", [org, actor]);

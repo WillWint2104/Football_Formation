@@ -55,6 +55,29 @@ test("real Supabase SDK presentation reads use RLS reader and writes use isolate
   assert.ok(seen[1].url.endsWith("/rpc/save_presentation")); assert.equal(seen[1].key, "private-key");
   assert.equal(JSON.parse(seen[1].body).p_actor, actor); assert.equal(seen.some(s => s.url.includes("save_coaching_bundle")), false);
 });
+test("presentation RPC maps PT409 and the legacy SQLSTATE to one safe HTTP conflict without retrying", async () => {
+  const f = setup(), org = f.bundle.organizationId;
+  for (const code of ["PT409", "40001"]) {
+    let calls = 0;
+    const transport: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      calls++;
+      assert.equal(request.method, "POST");
+      assert.ok(request.url.endsWith("/rpc/save_presentation"));
+      assert.equal(request.headers.has("x-retry-count"), false);
+      return Response.json({ code, message: "private provider conflict details" }, { status: code === "PT409" ? 409 : 500 });
+    };
+    const client = createClient("https://db.example", "private-test-key", { global: { fetch: transport } });
+    const response = await handlePresentations(new Request(`${origin}/api/presentations`, {
+      method: "POST", headers: { origin, "Content-Type": "application/json" },
+      body: JSON.stringify({ expectedRevision: 0, presentation: f.presentation }),
+    }), org, origin, async () => ({ ...f.context, presentations: new SupabasePresentationStore(client, () => client) }));
+    assert.equal(response.status, 409);
+    assert.match(response.headers.get("cache-control")!, /no-store/);
+    assert.doesNotMatch(await response.text(), /PT409|40001|private provider/);
+    assert.equal(calls, 1);
+  }
+});
 test("exact additive SQL migration enforces tenant RLS, revision CAS, immutable history and guarded rollback", async () => {
   const db = new PGlite();
   try {
@@ -66,7 +89,24 @@ test("exact additive SQL migration enforces tenant RLS, revision CAS, immutable 
     await db.query("insert into public.organization_memberships(organization_id,user_id,role,active) values ($1,$2,'owner',true),('other-org',$3,'owner',true)", [org, actor, outsider]);
     const save = (who: string, expected: number, p: Presentation) => db.query<{ revision: number }>("select public.save_presentation($1,$2,$3,$4::jsonb) as revision", [org, who, expected, JSON.stringify(p)]);
     assert.equal((await save(actor, 0, f.presentation)).rows[0].revision, 1);
-    await assert.rejects(save(actor, 0, f.presentation), /Presentation changed/);
+    await assert.rejects(save(actor, 0, f.presentation), { code: "40001", message: "Presentation changed" });
+    const functionInfo = async () => (await db.query<{ definition: string; security: unknown }>(
+      `select pg_get_functiondef(oid) as definition,
+         jsonb_build_object('oid',oid,'owner',proowner,'acl',proacl,'definer',prosecdef,'settings',proconfig) as security
+       from pg_proc where oid='public.save_presentation(text,uuid,bigint,jsonb)'::regprocedure`,
+    )).rows[0];
+    const history = async () => ({
+      heads: (await db.query("select * from public.presentation_heads order by organization_id,id")).rows,
+      revisions: (await db.query("select * from public.presentation_revisions order by organization_id,id,revision")).rows,
+    });
+    const oldFunction = await functionInfo(), oldHistory = await history();
+    await db.exec(await readFile("supabase/migrations/20261203031211_presentation_revision_conflict_pt409.sql", "utf8"));
+    const newFunction = await functionInfo();
+    assert.equal(newFunction.definition.replaceAll("\r\n", "\n"), oldFunction.definition.replaceAll("\r\n", "\n").replace("errcode='40001'", "errcode='PT409'"));
+    assert.deepEqual(newFunction.security, oldFunction.security);
+    assert.deepEqual(await history(), oldHistory);
+    await assert.rejects(save(actor, 0, f.presentation), { code: "PT409", message: "Presentation changed" });
+    assert.deepEqual(await history(), oldHistory);
     await assert.rejects(save(outsider, 1, { ...f.presentation, revision: 2 }), /Organization unavailable/);
     await assert.rejects(save(actor, 1, { ...f.presentation, organizationId: "other-org", revision: 2 }), /Invalid presentation/);
     await save(actor, 1, { ...f.presentation, revision: 2, title: "Second saved revision" });
