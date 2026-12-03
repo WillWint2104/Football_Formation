@@ -43,31 +43,33 @@ export type PresentationBlock = z.infer<typeof blockSchema>;
 export type PresentationSource = z.infer<typeof sourceSchema>;
 export type CameraView = z.infer<typeof cameraViewSchema>;
 
+export class PresentationPinError extends Error {}
+
 /** Exact revision lookup only. Nothing silently resolves to the newest source. */
 export function resolveSource(bundle: DomainBundle, source: PresentationSource | null) {
   if (!source) return {};
   const same = (r: { id: string; revision: number }) => r.id === source.ref.id && r.revision === source.ref.revision;
   if (source.kind === "scene") {
     const found = bundle.scenes.find(same);
-    if (!found) throw new Error("Pinned scene revision unavailable");
+    if (!found) throw new PresentationPinError("Pinned scene revision unavailable");
     const scene = prepareScene(found);
-    if (source.seconds > sceneDuration(scene)) throw new Error("Snapshot exceeds scene duration");
+    if (source.seconds > sceneDuration(scene)) throw new PresentationPinError("Snapshot exceeds scene duration");
     return { scene };
   }
   if (source.kind === "exercise") {
     const exercise = bundle.exercises.find(same);
-    if (!exercise) throw new Error("Pinned exercise revision unavailable");
+    if (!exercise) throw new PresentationPinError("Pinned exercise revision unavailable");
     return { content: exercise.content };
   }
   const session = bundle.sessions.find(same);
-  if (!session) throw new Error("Pinned session revision unavailable");
+  if (!session) throw new PresentationPinError("Pinned session revision unavailable");
   if (source.kind === "session") {
     if (!source.activityIds) return { session };
-    if (new Set(source.activityIds).size !== source.activityIds.length || source.activityIds.some(id => !session.content.activities.some(a => a.id === id))) throw new Error("Pinned activity selection unavailable");
+    if (new Set(source.activityIds).size !== source.activityIds.length || source.activityIds.some(id => !session.content.activities.some(a => a.id === id))) throw new PresentationPinError("Pinned activity selection unavailable");
     return { session: { ...session, content: { ...session.content, activities: session.content.activities.filter(a => source.activityIds!.includes(a.id)) } } };
   }
   const activity = session.content.activities.find(a => a.id === source.activityId);
-  if (!activity) throw new Error("Pinned activity unavailable");
+  if (!activity) throw new PresentationPinError("Pinned activity unavailable");
   return { content: activity.content };
 }
 
@@ -78,8 +80,8 @@ export function validatePresentation(value: unknown, bundle: DomainBundle): Pres
   if (p.originSession) resolveSource(bundle, { kind: "session", ref: p.originSession });
   for (const block of p.blocks) {
     const { scene } = resolveSource(bundle, block.source);
-    if (block.kind === "animation" && scene && !scene.stages.length) throw new Error("Animation requires saved stages");
-    for (const view of block.views) if (view.stageId && !scene?.stages.some(s => s.id === view.stageId)) throw new Error("Camera references an unavailable stage");
+    if (block.kind === "animation" && scene && !scene.stages.length) throw new PresentationPinError("Animation requires saved stages");
+    for (const view of block.views) if (view.stageId && !scene?.stages.some(s => s.id === view.stageId)) throw new PresentationPinError("Camera references an unavailable stage");
   }
   if (new TextEncoder().encode(JSON.stringify(p)).byteLength > MAX_PRESENTATION_BYTES) throw new Error("Presentation exceeds 2 MiB");
   return p;

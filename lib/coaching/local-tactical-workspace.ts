@@ -1,13 +1,15 @@
 import { calendarSnapshotSchema, type CalendarSnapshot } from "../calendar/client";
 import { serializeDomain, type DomainBundle } from "../domain/validation";
 import { coachingSample } from "./sample";
-import { validatePresentation, type Presentation } from "../presentations/contracts";
+import { PresentationPinError, presentationSchema, validatePresentation, type Presentation } from "../presentations/contracts";
 import { sameDocument } from "../designer/attachments";
 
 export const LOCAL_TACTICAL_ORG = "c7h-local-coaching";
 const DATABASE = "football-formation.c7h.isolated";
 const STORE = "workspace";
 const KEY = "coaching";
+const PRESENTATIONS = "presentations";
+const RECOVERY_SEAL_MESSAGE = "Recovered history is read only. Continue in an independent workspace using a verified backup.";
 type SavedWorkspace = { current: CalendarSnapshot; previous: CalendarSnapshot | null; recoveredReadOnly?: true };
 
 export function isLocalTacticalHost(host: string) {
@@ -69,7 +71,7 @@ function openWorkspace(): Promise<IDBDatabase> {
   });
 }
 
-async function transact<T, RecordType = SavedWorkspace>(mode: IDBTransactionMode, operation: (saved: RecordType | undefined) => { value: T; write?: RecordType; quarantine?: RecordType }, key = KEY) {
+async function transact<T, RecordType = SavedWorkspace>(mode: IDBTransactionMode, operation: (saved: RecordType | undefined, workspace: SavedWorkspace | undefined) => { value: T; write?: RecordType; quarantine?: RecordType }, key = KEY) {
   if (!isLocalTacticalHost(window.location.hostname)) throw new Error("Local tactical storage requires a loopback origin.");
   const db = await openWorkspace();
   try {
@@ -79,10 +81,12 @@ async function transact<T, RecordType = SavedWorkspace>(mode: IDBTransactionMode
       let output: T, cause: unknown;
       tx.oncomplete = () => resolve(output);
       tx.onabort = () => reject(cause ?? tx.error ?? new Error("Local save was interrupted. Reopen the workspace before retrying."));
+      // Queue the coaching read first. Recovery and presentation writes share this store and transaction scope.
+      const coaching = key === PRESENTATIONS ? store.get(KEY) : undefined;
       const read = store.get(key);
       read.onsuccess = () => {
         try {
-          const result = operation(read.result);
+          const result = operation(read.result, coaching?.result);
           output = result.value;
           if (result.quarantine) store.add(result.quarantine, `quarantine:${crypto.randomUUID()}`);
           if (result.write) store.put(result.write, key);
@@ -105,7 +109,7 @@ export function loadPreviousTacticalSnapshot() {
 
 export function commitLocalTacticalWorkspace(base: CalendarSnapshot, bundle: DomainBundle) {
   return transact("readwrite", saved => {
-    if (saved?.recoveredReadOnly) throw new Error("Recovered history is read only. Continue in an independent workspace using a verified backup.");
+    if (saved?.recoveredReadOnly) throw new Error(RECOVERY_SEAL_MESSAGE);
     const current = saved === undefined ? localTacticalWorkspace() : checkedLocalSnapshot(saved.current);
     const next = nextLocalSnapshot(current, base, bundle);
     return { value: next, write: { current: next, previous: current } };
@@ -125,13 +129,20 @@ export function recoverPreviousTacticalSnapshot() {
   });
 }
 
-const PRESENTATIONS = "presentations";
-function validatedJournal(raw: unknown, bundle: DomainBundle) {
-  if (bundle.organizationId !== LOCAL_TACTICAL_ORG) throw new Error("Local presentation organisation mismatch.");
+function presentationSnapshot(saved: SavedWorkspace | undefined, base: CalendarSnapshot) {
+  const current = saved === undefined ? localTacticalWorkspace() : checkedLocalSnapshot(saved.current);
+  if (base.version !== current.version || !sameDocument(base.bundle, current.bundle)) {
+    throw new Error("Another tab changed the coaching records. Reload the coaching workspace before using presentations.");
+  }
+  return current;
+}
+
+function presentationJournal(raw: unknown) {
   if (raw === undefined) return [];
   if (!Array.isArray(raw) || raw.length > 1000) throw new Error("Local presentation history is invalid.");
-  const records = raw.map(item => validatePresentation(item, bundle)), revisions = new Map<string, number>();
+  const records = raw.map(item => presentationSchema.parse(item)), revisions = new Map<string, number>();
   for (const item of records) {
+    if (item.organizationId !== LOCAL_TACTICAL_ORG) throw new Error("Local presentation organisation mismatch.");
     const expected = (revisions.get(item.id) ?? 0) + 1;
     if (item.revision !== expected) throw new Error("Local presentation history contains an invalid revision sequence.");
     revisions.set(item.id, item.revision);
@@ -139,17 +150,35 @@ function validatedJournal(raw: unknown, bundle: DomainBundle) {
   return records;
 }
 
-export function loadLocalPresentations(bundle: DomainBundle, id?: string) {
-  return transact<Presentation[], unknown>("readonly", saved => {
-    const records = validatedJournal(saved, bundle);
-    const value = id ? records.filter(item => item.id === id) : [...new Map(records.map(item => [item.id, item])).values()];
-    return { value };
+export function loadLocalPresentations(base: CalendarSnapshot, id?: string) {
+  return transact<{ records: Presentation[]; unavailableRevisions: number }, unknown>("readonly", (saved, workspace) => {
+    const { bundle } = presentationSnapshot(workspace, base);
+    const journal = presentationJournal(saved);
+    if (workspace?.recoveredReadOnly) {
+      const records = journal.filter(item => {
+        try { validatePresentation(item, bundle); return true; }
+        catch (error) {
+          if (error instanceof PresentationPinError) return false;
+          throw error;
+        }
+      });
+      // List each exact available revision. A lost latest pin never resolves to an older revision.
+      return { value: {
+        records: id ? records.filter(item => item.id === id) : records,
+        unavailableRevisions: journal.length - records.length,
+      } };
+    }
+    const valid = journal.map(item => validatePresentation(item, bundle));
+    const records = id ? valid.filter(item => item.id === id) : [...new Map(valid.map(item => [item.id, item])).values()];
+    return { value: { records, unavailableRevisions: 0 } };
   }, PRESENTATIONS);
 }
 
-export function saveLocalPresentation(bundle: DomainBundle, expected: number, draft: Presentation) {
-  return transact<Presentation, unknown>("readwrite", saved => {
-    const records = validatedJournal(saved, bundle);
+export function saveLocalPresentation(base: CalendarSnapshot, expected: number, draft: Presentation) {
+  return transact<Presentation, unknown>("readwrite", (saved, workspace) => {
+    if (workspace?.recoveredReadOnly) throw new Error(RECOVERY_SEAL_MESSAGE);
+    const { bundle } = presentationSnapshot(workspace, base);
+    const records = presentationJournal(saved).map(item => validatePresentation(item, bundle));
     if ((records.findLast(item => item.id === draft.id)?.revision ?? 0) !== expected) throw new Error("The local presentation changed. Reopen its current revision before saving.");
     const value = validatePresentation({ ...draft, revision: expected + 1 }, bundle), write = [...records, value];
     if (write.length > 1000 || new TextEncoder().encode(JSON.stringify(write)).byteLength > 1024 * 1024) throw new Error("Local presentation history exceeds the storage limit.");

@@ -1,8 +1,118 @@
-import { expect, test } from "@playwright/test";
-import { localTacticalWorkspace } from "../../lib/coaching/local-tactical-workspace";
-import { diagramHref } from "../../lib/tactical/persistence";
+import { expect, test, type Page } from "@playwright/test";
+import { localTacticalWorkspace, nextLocalSnapshot } from "../../lib/coaching/local-tactical-workspace";
+import { fromSession } from "../../lib/presentations/contracts";
+import { validateAuthoredScene } from "../../lib/tactical/authored-scene";
+import { nestedBranchFixture } from "../../lib/tactical/branching-fixtures";
+import { diagramHref, saveDiagram } from "../../lib/tactical/persistence";
 
 const optedIn = process.env.FOOTBALL_ENABLE_C7H_LOCAL === "1";
+
+type RecoveryWindow = Window & { releasePresentationSave?: () => void };
+
+function recoveryRecords(page: Page, changes: Record<string, unknown> = {}) {
+  return page.evaluate(changes => new Promise<Record<string, unknown>>((resolve, reject) => {
+    const request = indexedDB.open("football-formation.c7h.isolated", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("workspace");
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const database = request.result;
+      const tx = database.transaction("workspace", Object.keys(changes).length ? "readwrite" : "readonly");
+      const store = tx.objectStore("workspace");
+      for (const [key, value] of Object.entries(changes)) store.put(value, key);
+      const keys = store.getAllKeys(), values = store.getAll();
+      tx.oncomplete = () => {
+        database.close();
+        resolve(Object.fromEntries(keys.result.map((key, index) => [key, values.result[index]])));
+      };
+      tx.onabort = () => { database.close(); reject(tx.error); };
+    };
+  }), changes);
+}
+
+test("C7h recovery seals stale and in-flight presentation saves and preserves exact playable revisions", async ({ page, context }) => {
+  test.skip(!optedIn, "Uses the loopback development workspace.");
+  const base = localTacticalWorkspace();
+  const booking = base.bundle.events.find(event => event.title === "Rondos & Positional Play")!;
+  const target = { kind: "session", id: booking.session!.id, revision: 1, activity: "activity-1", event: booking.id, booking: 1, diagram: null } as const;
+  const fixture = nestedBranchFixture();
+  const scene = validateAuthoredScene({ scene: { ...fixture.scene, id: "recovery-test-diagram",
+    organizationId: base.bundle.organizationId }, flexPaths: fixture.paths, appearances: {} }, "1.0");
+  const first = saveDiagram(base.bundle, target, scene, 0, true);
+  const previous = nextLocalSnapshot(base, base, first.bundle);
+  const second = saveDiagram(previous.bundle, first.target, first.scene, 0, true);
+  const current = nextLocalSnapshot(previous, previous, second.bundle);
+  const deck = (revision: number) => fromSession(current.bundle, { id: target.id, revision }, ["activity-1"], false, false);
+  const available = { ...deck(2), id: "recovery-test-deck", title: "Recovered rondo" };
+  const unavailable = { ...deck(3), id: available.id, revision: 2, title: "Missing latest rondo" };
+  const separate = { ...deck(2), title: "Independent valid deck" };
+  const journal = [available, unavailable, separate];
+  await page.goto("/");
+  await recoveryRecords(page, { coaching: { current, previous }, presentations: journal });
+
+  const stale = await context.newPage(), recovery = await context.newPage();
+  for (const tab of [page, stale]) {
+    await tab.goto(`/presentations?session=${target.id}&revision=3`);
+    await tab.getByRole("button", { name: "Create selected content", exact: true }).click();
+    await expect(tab.getByRole("button", { name: "Save presentation", exact: true })).toBeEnabled();
+  }
+  await page.evaluate(() => {
+    // Pause one save after it starts and before its transaction begins.
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (name, version) {
+      const request = open.call(this, name, version);
+      IDBFactory.prototype.open = open;
+      Object.defineProperty(request, "onsuccess", {
+        set(handler: (this: IDBOpenDBRequest, event: Event) => void) {
+          request.addEventListener("success", event => {
+            (window as RecoveryWindow).releasePresentationSave = () => handler.call(request, event);
+          }, { once: true });
+        },
+      });
+      return request;
+    };
+  });
+  await page.getByRole("button", { name: "Save presentation", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  await expect.poll(() => page.evaluate(() => !!(window as RecoveryWindow).releasePresentationSave)).toBe(true);
+
+  const damaged = { current: {}, previous };
+  await recovery.goto("/");
+  await recoveryRecords(recovery, { coaching: damaged });
+  await recovery.goto(`/guides?session=${target.id}&revision=2`);
+  await expect(recovery.getByText(/Local records could not be validated/)).toBeVisible();
+  await recovery.getByText("Local coaching backups", { exact: true }).click();
+  recovery.once("dialog", dialog => dialog.accept());
+  await recovery.getByRole("button", { name: "Recover previous snapshot", exact: true }).click();
+  await expect(recovery.getByText(/Recovered snapshot · read only/)).toBeVisible();
+  const sealed = await recoveryRecords(recovery);
+  expect(sealed.coaching).toEqual({ current: { ...previous, version: previous.version + 2 }, previous, recoveredReadOnly: true });
+  expect(Object.entries(sealed).filter(([key]) => key.startsWith("quarantine:")).map(([, value]) => value)).toEqual([damaged]);
+
+  await stale.getByRole("button", { name: "Save presentation", exact: true }).click();
+  await page.evaluate(() => (window as RecoveryWindow).releasePresentationSave!());
+  for (const tab of [page, stale]) {
+    await expect(tab.getByRole("status").filter({ hasText: "Recovered history is read only" })).toBeVisible();
+    await expect(tab.getByRole("button", { name: "Save presentation", exact: true })).toBeDisabled();
+  }
+
+  await recovery.goto("/presentations");
+  await expect(recovery.getByText("Unavailable presentation revisions with missing or invalid pins: 1.")).toBeVisible();
+  await expect(recovery.getByRole("button", { name: "New presentation", exact: true })).toBeDisabled();
+  await expect(recovery.getByRole("button", { name: /Independent valid deck.*v1/ })).toBeEnabled();
+  await expect(recovery.getByRole("button", { name: /Missing latest rondo/ })).toHaveCount(0);
+  await recovery.getByRole("button", { name: /Recovered rondo.*v1/ }).click();
+  await expect(recovery.getByText(/Recovered presentation v1 · read only.*session .*v2/)).toBeVisible();
+  await expect(recovery.getByRole("button", { name: "Save presentation", exact: true })).toBeDisabled();
+  await recovery.getByRole("button", { name: "Load revision history", exact: true }).click();
+  await expect(recovery.getByRole("button", { name: "Open v1", exact: true })).toBeVisible();
+  await expect(recovery.getByRole("button", { name: "Open v2", exact: true })).toHaveCount(0);
+  await recovery.getByRole("button", { name: "▶ Present", exact: true }).click();
+  const player = recovery.getByRole("dialog", { name: "Coaching presentation" });
+  await player.getByRole("button", { name: /Next section/ }).click();
+  await expect(player.locator(`[data-scene-id="${first.scene.id}"][data-revision="${first.scene.revision}"]`)).toBeVisible();
+  expect(sealed.presentations).toEqual(journal);
+  expect(await recoveryRecords(recovery)).toEqual(sealed);
+});
 
 test("C7h local guide writer surface is absent in a production build", async ({ request }) => {
   test.skip(optedIn, "Uses the production server.");
